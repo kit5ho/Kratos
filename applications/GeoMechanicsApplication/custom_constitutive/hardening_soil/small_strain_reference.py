@@ -6,7 +6,7 @@ on the cap. Integrate the strain rates in deviatoric stress space.
 """
 
 from dataclasses import dataclass
-from math import hypot, isclose, radians, sin, sqrt
+from math import hypot, isclose, radians, sin, sqrt, tan
 
 
 def project(increment, history):
@@ -23,7 +23,7 @@ def primitive(gamma, ratio, threshold):
     return ratio * end / (1 + slope * end) + gamma - end
 
 
-def integral(function, start, end, n=256):
+def integral(function, start, end, n=1024):
     step = (end - start) / n
     middle = sum((2 if i % 2 == 0 else 4) * function(start + i * step)
                  for i in range(1, n))
@@ -67,7 +67,7 @@ class Soil:
         return tangent / hypot(1, tangent)
 
     def cap(self, ei):
-        """Remove elastic and shear increments along the K0 path."""
+        """Remove elastic and shear increments along the shifted K0 path."""
         k = self.k0
         q = self.pressure * (1 - k)
         d = max(0.0, self.flow(q, k * self.pressure))
@@ -113,6 +113,7 @@ class Soil:
 
     def calibrate(self):
         half = self.strength / 2
+        strain = 0.0
         low, high = self.e50, self.eur / (1 - self.rf / 2)
         for _ in range(52):
             ei = (low + high) / 2
@@ -138,7 +139,8 @@ class Soil:
                 low = ei
             else:
                 high = ei
-        assert isclose(strain, half / self.e50, rel_tol=1.e-10)
+        if not isclose(strain, half / self.e50, rel_tol=1.e-10):
+            raise ValueError("Infeasible simultaneous calibration")
         return data
 
     def triaxial(self, constants, target, steps):
@@ -177,6 +179,11 @@ if __name__ == "__main__":
     assert isclose(primitive(2.e-4, 3, 1.e-4), 3 * 2.e-4 / 1.385)
     assert isclose(primitive(1.e-3, 1, 1.e-4), 1.e-3)
     assert isclose(primitive(1.e-3, 4, 1.e-4), 1.e-3 + 2.e-4 / 0.385)
+    # D.2 limestone. Use the shifted reference pressure for this
+    # triaxial calculation. The three constants are independent of it.
+    for pressure in (100, 100 + 200 / tan(radians(35))):
+        rock = Soil(190000, 190000, 575000, 0.3, 0.2, 35, 0, 0.43, 2400000, 5.e-5, pressure=pressure)
+        print("E50, Ei, shape, H", rock.e50, *rock.calibrate())
     for soil in (Soil(), Soil(30000, 30000, 90000, 0.55, 0.25, 42, 16, 0.4, 270000, 2.e-4),
                  Soil(2150, 1050, 11500, 0.8, 0.2, 20, 0, 0.66, 80000, 2.e-4),
                  Soil(16000, 22000, 90000, 0.5, 0.2, 37, 1.5, 0.41, 260000, 2.e-4)):

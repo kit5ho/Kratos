@@ -141,7 +141,7 @@ HardeningSoilMaterial::HardeningSoilMaterial(const Properties& rMaterialProperti
     }
     CalibrateCap(rMaterialProperties[K0_NC], rMaterialProperties[GEO_HS_EOED_REF]);
     if (HasSmallStrain() && rMaterialProperties.Has(GEO_TENSILE_STRENGTH)) {
-        // Benz Eq. 7.87. Translate *after* the physical K0 calibration.
+        // Benz Eq. 7.87. Translate after the K0 calibration.
         // (s_i + T) + (a - T) leaves all shifted pressures unchanged.
         check.SingleUseBounds(AllInclusive).Check(GEO_TENSILE_STRENGTH, 0.0, mShift);
         mTensileStrength = rMaterialProperties[GEO_TENSILE_STRENGTH];
@@ -575,15 +575,18 @@ void HardeningSoilMaterial::CalibrateCap(double K0, double EoedRef)
     KRATOS_ERROR_IF(horizontal <= mPressureFloor) << "GEO_MAXIMUM_MINOR_PRINCIPAL_STRESS masks the "
                                                      "K0_NC calibration point in property with Id "
                                                   << mPropertyId;
-    KRATOS_ERROR_IF(mReferencePressure - horizontal >= FailureDeviator(horizontal))
+    // HS-Small uses the slope of the virgin path in shifted coordinates.
+    // Conventional HS specifies the physical stress ratio at p_ref.
+    const double strength = HasSmallStrain() ? FailureSlope() * horizontal : FailureDeviator(horizontal);
+    KRATOS_ERROR_IF(mReferencePressure - horizontal >= strength)
         << "K0_NC reaches Mohr-Coulomb failure in property with Id " << mPropertyId;
+    if (HasSmallStrain()) {
+        CalibrateSmallStrain(K0, EoedRef);
+        return;
+    }
 
     const double reference  = mReferencePressure + mShift;
     const double k          = (horizontal + mShift) / reference;
-    if (HasSmallStrain()) {
-        CalibrateSmallStrain(k, EoedRef);
-        return;
-    }
     const double mean       = (1.0 + 2.0 * k) / 3.0;
     const double eur        = Eur(horizontal);
     const auto   shear      = CalculateShear(mReferencePressure, horizontal);

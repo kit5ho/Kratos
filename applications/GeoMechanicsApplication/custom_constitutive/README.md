@@ -935,7 +935,8 @@ Two additional inputs control stiffness degradation and recovery.
 `GEO_HS_GAMMA_0_7` is a strain fraction, e.g. `0.0001` for 0.01%.
 Start with the [plane strain and axisymmetric material](../tests/test_element_lab/hardening_soil/MaterialParametersHardeningSoilSmallStrain_2d.json)
 or the [3D material](../tests/test_element_lab/hardening_soil/MaterialParametersHardeningSoilSmallStrain_3d.json).
-The underlying hardening calibration and flow also change. Conventional HS
+For cohesive soils HS-Small treats `K0_NC` as the slope of the virgin line
+in shifted pressures. The hardening calibration and flow also change. Conventional HS
 and HS-Small have different history vectors. See the [formulation and restart
 guide](hardening_soil/HS_SMALL.md) before transferring state between stages.
 

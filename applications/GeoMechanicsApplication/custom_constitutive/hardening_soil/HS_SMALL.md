@@ -218,9 +218,31 @@ The alternative empirical cutoffs of Eqs. 7.36–7.37 are excluded.
 
 Match the half-strength secant, the constrained reference tangent and the
 normally consolidated stress ratio together. Use the nonnegative Rowe rule
-of Box 7.1 in this identification step. For each trial $E_i^{ref}$,
-take the shifted ray $K=(K_0^{NC}p_{ref}+a)/(p_{ref}+a)$ and remove
-elastic and shear rates from the constrained axial and volume rates.
+of Box 7.1 in this identification step.
+
+For HS-Small interpret `K0_NC` as the slope $K$ of the virgin line
+$s_h+a=K(s_v+a)$ in shifted pressures. This is also the limiting ratio of
+physical stresses at high pressure. For $c>0$, the ratio $s_h/s_v$ varies
+along the line. Conventional HS specifies the physical ratio at $p_{ref}$.
+The two conventions coincide for $c=0$.
+
+This is a modeling choice for extending the reference tests of §7.2 to
+cohesive materials. The shift makes all mobilizations constant on the line.
+The reference tangent is the coefficient of
+$[(s_v+a)/(p_{ref}+a)]^m$, obtained by continuation of the virgin line
+from high pressure. If $K(p_{ref}+a)-a$ lies below the floor or in tension,
+the reference state itself is virtual. Do not initialize a test in tension
+to measure that tangent. The card must still satisfy
+$K p_{ref}>b_{min}$ and $1-K<2K\sin\phi/(1-\sin\phi)$.
+Cohesion enters the actual stiffness and strength at every update.
+
+For example, imposing the physical ratio at reference confinement made
+the D.2 limestone card infeasible. Using the slope above permits all four
+D.2 materials with their printed inputs. The three D.7 cards with $K=0.80$
+remain infeasible. A different $K$ requires an independent justification.
+
+For each trial $E_i^{ref}$ remove the elastic and shear rates from
+the constrained axial and volume rates.
 With remaining compliances $A,V$, $p_*=(1+2K)/3$ and $q_*=1-K$,
 
 ```math
@@ -232,8 +254,8 @@ Require $V>0$ and $A>V/3$. Integrate the axial rate to $q_f/2$ at
 reference confinement by ten-point Gauss quadrature, splitting at shear
 onset and the change to dilation. Bisect on $E_{ur}^{ref}/E_i^{ref}$ to
 match $q_f/(2E_{50}^{ref})$. The [independent calculation](small_strain_reference.py)
-uses Simpson quadrature and a stress-controlled Runge–Kutta path for the
-cohesionless cards. The resulting constants differ from the printed
+uses Simpson quadrature and a stress-controlled Runge–Kutta path in
+shifted pressures. The resulting constants differ from the printed
 internal values, particularly for clay. They are calculated from the inputs.
 
 | Benz card | $E_i^{ref}$ here / printed (kPa) | $\alpha$ here / printed | $H_{ref}$ here (kPa) |
@@ -241,6 +263,7 @@ internal values, particularly for clay. They are calculated from the inputs.
 | D.1 loose Hostun | 23,752 / 23,800 | 1.600 / 1.56 | 39,662 |
 | D.1 dense Hostun | 65,251 / 65,488 | 1.475 / 1.47 | 71,502 |
 | D.1 kaolin | 15,214 / 14,050 | 0.758 / 0.78 | 1,591 |
+| D.2 limestone | 419,295 / 415,649 | 1.468 / 1.52 | 341,035 |
 | D.6 Texas sand | 30,800 / 30,785 | 4.931 / 5.08 | 36,434 |
 
 Setting $R=1$ gives $\bar\mu=M=h=1$. The elastic response then agrees

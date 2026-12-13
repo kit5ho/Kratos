@@ -132,6 +132,34 @@ KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_Calibration, KratosGeoMechani
                        std::sin(MathUtils<>::DegreesToRadians(16.)), 1.e-12);
 }
 
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_CohesiveCalibration, KratosGeoMechanicsFastSuiteWithoutKernel)
+{
+    // Benz (2007), D.2 limestone. Independent quadrature along the shifted
+    // K0 path gives the same constants for any cohesion at fixed K0_NC.
+    auto props = MakeHostunSmallStrainProperties();
+    props.SetValue(GEO_HS_E50_REF, 190000.);
+    props.SetValue(GEO_HS_EOED_REF, 190000.);
+    props.SetValue(GEO_HS_EUR_REF, 575000.);
+    props.SetValue(GEO_STRESS_DEPENDENCY_EXPONENT, 0.3);
+    props.SetValue(POISSON_UNLOADING_RELOADING, 0.2);
+    props.SetValue(GEO_FRICTION_ANGLE, 35.);
+    props.SetValue(K0_NC, 0.43);
+    props.SetValue(GEO_HS_G0_REF, 1.e6);
+    props.SetValue(GEO_HS_GAMMA_0_7, 5.e-5);
+    for (const double cohesion : {0., 200.}) {
+        props.SetValue(GEO_COHESION, cohesion);
+        const auto material = Material{props, small};
+        KRATOS_EXPECT_NEAR(material.ReferenceEur() / material.InitialModulusRatio(), 419294.9537194, 1.e-5);
+        KRATOS_EXPECT_NEAR(material.CapAspectRatio(), 1.46814516153, 1.e-9);
+        KRATOS_EXPECT_NEAR(material.ReferenceCapModulus(), 341035.353341, 1.e-5);
+        const double peak = cohesion == 0. ? 269.017233214 : 1037.410084003;
+        KRATOS_EXPECT_NEAR(material.FailureDeviator(100.), peak, 1.e-8);
+    }
+    props.SetValue(K0_NC, 0.25);
+    KRATOS_EXPECT_EXCEPTION_IS_THROWN((Material{props, small}),
+                                      "K0_NC reaches Mohr-Coulomb failure");
+}
+
 KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_CutoffAndReversal, KratosGeoMechanicsFastSuiteWithoutKernel)
 {
     // In simple shear gamma_hist = sqrt(3)/2 times engineering shear.
