@@ -329,6 +329,65 @@ cd tests
 python3 -m unittest -v test_hardening_soil_small_strain
 ```
 
+### Berlin sand I
+
+The [drained Berlin sand example](../../tests/test_element_lab/hardening_soil/laboratory/MaterialParametersBerlinSandSmallStrain.json)
+uses the mechanical properties from [Rocscience, Table 16.1](https://static.rocscience.cloud/assets/verification-and-theory/RS3/16-Hardening-Soil-Model-with-Small-Strain-Stiffness-PLAXIS.pdf#page=5).
+The additional hydraulic properties come from the laboratory fixture.
+The test holds effective confinement at 100 kPa. Use $100+1/\tan(35^\circ)$ kPa
+in the shifted stress calculation. The independent triaxial strain integrals
+give the following targets, positive in compression.
+
+| Axial strain | Deviator (kPa) | Volume strain (%) |
+|---:|---:|---:|
+| 0.00159008 | 100.00 | 0.08129 |
+| 0.00676785 | 200.00 | 0.20112 |
+| 0.02817709 | 272.86 | 0.03425 |
+| 0.05000000 | 272.86 | −0.38247 |
+
+After peak, $d\varepsilon_v/d\varepsilon_a=-2\sin\psi/(1-\sin\psi)$ at
+constant stress. The validation test checks the first two stations and
+the end of this dilating branch. This provides a control on volume change
+as well as on peak stress. The published curves in Figs. 16.4–16.5 are
+software comparisons. They are separate from these integration targets.
+
+### Undrained silt
+
+The [silt card](../../tests/test_element_lab/hardening_soil/laboratory/MaterialParametersSiltSmallStrain.json)
+uses the mechanical parameters from [Muñoz-Gaete et al. (2025), Table 4](https://doi.org/10.3390/app15158726).
+Table 2 gives an effective cell pressure of 400 kPa for the third test.
+Use unit Biot coefficient and multiply both bulk moduli in the laboratory
+fixture by 1000 to approach constant volume.
+
+For $m=1$, write $r=q/(b+c\cot\phi)$ and $z=\ln[(b+c\cot\phi)/(b_0+c\cot\phi)]$,
+where $b$ is the effective minor stress. Zero total volume strain determines
+$dz/dr$. Integrate the axial strain and $z$ in $r$, switching shear
+hardening on at its first positive root. At failure $r$ stays constant,
+both stiffness factors have reached one, and axial strain is linear in $z$.
+The independent solution reaches failure at 8.29% axial strain. At 18% it
+gives $q=328.93$ kPa and excess pressure 271.84 kPa. The test checks this
+limiting solution through contraction and dilation. The observations in
+Fig. 3 were used to calibrate the published material. Those data have
+finite storage and are a separate comparison. Large strains here exercise
+the constitutive response within an infinitesimal-strain formulation.
+
+### Cyclic work
+
+The signed tensor memory does not guarantee positive work on every
+closed strain path (§6.3). For example, start loose D.1 sand at 100 kPa
+isotropic effective pressure with $\kappa=0.3$, $p_c=500$ kPa, zero
+directional history and $M=R$. Keep all normal strains fixed. Prescribe
+engineering shear in units of $10^{-4}$ through
+$0,2,1.5,4,3.5,6,5.5,8,0$. With 512 equal increments per leg, the
+stress work is about −0.001584 kJ/m³ and the residual shear stress
+magnitude is 10.21 kPa. Both plastic coordinates stay fixed. The stress
+and directional history are still different from their initial values.
+Interpreting this work as a damping ratio would be incorrect. The optional
+Appendix A correction depends on the choice of strain and stress origins.
+Use measured closed cycles to assess the applicability of the model.
+
+### Field applications
+
 A local step without an admissible return is rejected after bounded subdivision.
 Check the loading path, confinement, contact, mesh and increment sensitivity
 in boundary-value problems. A reversal after a large loading step can be

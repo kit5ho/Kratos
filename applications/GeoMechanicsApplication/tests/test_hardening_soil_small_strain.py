@@ -1,3 +1,5 @@
+from math import ceil
+
 import KratosMultiphysics as Kratos
 import KratosMultiphysics.GeoMechanicsApplication as Geo
 import KratosMultiphysics.KratosUnittest as KratosUnittest
@@ -79,6 +81,62 @@ class KratosGeoMechanicsHardeningSoilSmallStrainTests(KratosUnittest.TestCase):
 
 
 class KratosGeoMechanicsHardeningSoilSmallStrainValidationTests(KratosUnittest.TestCase):
+    def test_berlin_sand_drained_to_peak_and_beyond(self):
+        # Berlin I, Rocscience verification example 16, Table 16.1.
+        # Integrate the stress-controlled reference to 100 and 200 kPa,
+        # then use constant peak dilation for the final part of the path.
+        stations = [(0.001590081197, 100.0, 0.0812921712),
+                    (0.006767850866, 200.0, 0.2011196820),
+                    (0.05, 272.859197468, -0.3824672624)]
+        controls = []
+        previous = 0.0
+        indices = []
+        for strain, _, _ in stations:
+            # Bound strain increments across the entire loading path.
+            steps = ceil((strain - previous) / 4.e-5)
+            controls.extend((100.0, previous + (strain - previous) * i / steps)
+                            for i in range(1, steps + 1))
+            indices.append(len(controls))
+            previous = strain
+        results = run_triaxial("BerlinSandSmallStrain", 100.0, controls)
+        for i, (strain, deviator, volume) in zip(indices, stations):
+            with self.subTest(axial_strain=strain):
+                sample = results[i]
+                self.assertAlmostEqual(sample["radial_kpa"], 100.0, delta=1.e-6)
+                self.assertAlmostEqual(sample["vertical_kpa"] - 100.0, deviator, delta=0.0025 * deviator)
+                # The volume strain changes sign. Use 0.38% as the path scale.
+                self.assertAlmostEqual(sample["volume_pct"], volume, delta=0.0025 * 0.38)
+        self.assertAlmostEqual(results[-1]["vertical_kpa"], 372.859197468, delta=1.e-6)
+
+    def test_silt_undrained_incompressible_limit(self):
+        # Muñoz-Gaete et al. (2025), Table 4. Compare to the isochoric
+        # solution in small_strain_reference.py, including slip at failure.
+        # Axial strain, number of increments, deviator and excess pressure (kPa).
+        stations = [(0.0025, 64, 146.70937, 135.36973),
+                    (0.0200, 56, 219.90580, 277.62518),
+                    (0.0500, 96, 244.31577, 296.35000),
+                    (0.1000, 160, 275.51438, 292.88972),
+                    (0.1800, 256, 328.92810, 271.83692)]
+        controls = []
+        previous = 0.0
+        for strain, steps, _, _ in stations:
+            controls.extend((400.0, previous + (strain - previous) * i / steps)
+                            for i in range(1, steps + 1))
+            previous = strain
+        results = run_triaxial("SiltSmallStrain", 400.0, controls, sealed=True, bulk_factor=1000.0)
+        for sample in results:
+            self.assertLess(abs(sample["cell_error_kpa"]), 1.e-6)
+            self.assertLess(abs(sample["water_error"]), 1.e-10)
+            self.assertLess(abs(sample["volume_pct"]), 1.e-5)
+        index = 0
+        for strain, steps, deviator, excess in stations:
+            index += steps
+            with self.subTest(axial_strain=strain):
+                sample = results[index]
+                q = sample["vertical_kpa"] - sample["radial_kpa"]
+                self.assertAlmostEqual(q, deviator, delta=0.01 * deviator)
+                self.assertAlmostEqual(sample["excess_kpa"], excess, delta=0.01 * excess)
+
     def test_loose_sand_drained_and_sealed(self):
         # Stress-controlled integration in small_strain_reference.py at q = 10 kPa.
         axial = 0.000135708749436972

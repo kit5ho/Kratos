@@ -6,7 +6,7 @@ on the cap. Integrate the strain rates in deviatoric stress space.
 """
 
 from dataclasses import dataclass
-from math import hypot, isclose, radians, sin, sqrt, tan
+from math import exp, hypot, isclose, radians, sin, sqrt, tan
 
 
 def project(increment, history):
@@ -169,6 +169,78 @@ class Soil:
         return axial, lateral
 
 
+def undrained_silt(cell, steps):
+    """Isochoric Table 4 silt in shifted pressures, with m = 1."""
+    shift = 1 / tan(radians(34))
+    soil = Soil(1310, 3912, 25900, 1.0, 0.18, 34, 14, 0.82, 12000 * 2.36,
+                0.0001, 0.82, 60 + shift)
+    ei, shape, modulus = soil.calibrate()
+    peak = soil.strength / soil.pressure
+    onset = peak * (1 - soil.eur / ei) / soil.rf
+    assert 0 < onset < peak
+    nu = soil.nu
+
+    # r = q / (b + shift), z = log((b + shift) / (cell + shift)).
+    # For m = 1 all powers of (b + shift) cancel from the strain rates.
+    def rates(r, axial, active):
+        mean = 1 + r / 3
+        radius = hypot(mean, r / shape)
+        normal = 1 / 3 + r / (mean * shape**2)
+        slope = normal * mean / radius
+        d = soil.flow(r, 1.0)
+        x = 0.385 * 1.5 * axial / soil.threshold
+        ratio = soil.e0 / soil.eur
+        elastic = soil.pressure / (soil.eur * max(1.0, ratio / (1 + x / 2)**2))
+        h = max(1.0, ratio / (1 + x)**2)**(1 + soil.eur / ei)
+        cap = soil.pressure / (h * modulus)
+        shear = 0.0
+        if active:
+            shear = 2 * soil.pressure * (1 / (ei * (1 - soil.rf * r / peak)**2) - 1 / soil.eur) / h
+        bulk = (1 - 2 * nu) * elastic
+        # Zero total volume fixes dz/dr. Check that the cap keeps growing.
+        dz = (d * shear - bulk - cap * slope) / ((3 + r) * bulk + cap * radius)
+        volume = cap * (slope + radius * dz)
+        assert volume >= -1.e-14
+        da = elastic * (1 + (1 + r - 2 * nu) * dz) + 0.5 * (1 - d) * shear + normal * volume
+        return da, dz
+
+    a, z = 0.0, 0.0
+    q, excess = 0.0, 0.0
+    targets = iter((0.0025, 0.02, 0.05))
+    target = next(targets)
+    for lo, hi, active in [(0.0, onset, False), (onset, peak, True)]:
+        step = (hi - lo) / steps
+        for j in range(steps):
+            r = lo + j * step
+            k1 = rates(r, a, active)
+            k2 = rates(r + step / 2, a + step * k1[0] / 2, active)
+            k3 = rates(r + step / 2, a + step * k2[0] / 2, active)
+            k4 = rates(r + step, a + step * k3[0], active)
+            da, dz = (step * (w + 2 * x + 2 * y + u) / 6 for w, x, y, u in zip(k1, k2, k3, k4))
+            z += dz
+            new_q = (cell + shift) * (r + step) * exp(z)
+            new_excess = (cell + shift) * (1 - exp(z))
+            while target <= a + da:
+                fraction = (target - a) / da
+                yield target, q + fraction * (new_q - q), excess + fraction * (new_excess - excess)
+                target = next(targets, float("inf"))
+            a += da
+            q, excess = new_q, new_excess
+    yield a, q, excess
+    # At failure r stays fixed. Axial strain is linear in log(b+shift).
+    d = sin(radians(soil.psi))
+    p = 1 + peak / 3
+    cap = soil.pressure * hypot(p, peak / shape) / modulus
+    elastic = soil.pressure / soil.eur
+    slip = ((3 + peak) * (1 - 2 * nu) * elastic + cap) / d
+    factor = ((1 + peak - 2 * nu) * elastic + (1 / 3 + peak / (p * shape**2)) * cap
+              + (1 - d) * slip / 2)
+    for target in (0.10, 0.18):
+        assert target > a
+        shifted_minor = (cell + shift) * exp(z + (target - a) / factor)
+        yield target, peak * shifted_minor, cell + shift - shifted_minor
+
+
 if __name__ == "__main__":
     direction = ((1, 0, 0), (0, -1, 0), (0, 0, 0))
     old = ((3.e-5, 4.e-5, 0), (4.e-5, -3.e-5, 0), (0, 0, 0))
@@ -184,6 +256,21 @@ if __name__ == "__main__":
     for pressure in (100, 100 + 200 / tan(radians(35))):
         rock = Soil(190000, 190000, 575000, 0.3, 0.2, 35, 0, 0.43, 2400000, 5.e-5, pressure=pressure)
         print("E50, Ei, shape, H", rock.e50, *rock.calibrate())
+    # Berlin sand I at constant effective confinement b = 100 kPa.
+    # The cap and strength use b + c cot(phi). At fixed peak stress
+    # the only further strain is slip with volume/axial = -2d/(1-d).
+    berlin = Soil(45000, 45000, 180000, 0.55, 0.2, 35, 5, 0.43, 405000, 0.0002,
+                  pressure=100 + 1 / tan(radians(35)))
+    constants = berlin.calibrate()
+    for q in (100, 200, berlin.strength):
+        axial, radial = berlin.triaxial(constants, q, 8192)
+        volume = axial + 2 * radial
+        print("Berlin, axial, q, volume (%)", axial, q, 100 * volume)
+    dilation = sin(radians(berlin.psi))
+    volume -= 2 * dilation / (1 - dilation) * (0.05 - axial)
+    print("Berlin, axial, q, volume (%)", 0.05, berlin.strength, 100 * volume)
+    for point in undrained_silt(400.0, 16384):
+        print("Silt, axial, q, excess pressure", *point)
     for soil in (Soil(), Soil(30000, 30000, 90000, 0.55, 0.25, 42, 16, 0.4, 270000, 2.e-4),
                  Soil(2150, 1050, 11500, 0.8, 0.2, 20, 0, 0.66, 80000, 2.e-4),
                  Soil(16000, 22000, 90000, 0.5, 0.2, 37, 1.5, 0.41, 260000, 2.e-4)):
