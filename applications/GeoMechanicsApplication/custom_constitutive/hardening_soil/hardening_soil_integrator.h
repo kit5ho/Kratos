@@ -10,7 +10,7 @@
 
 #pragma once
 
-#include "hardening_soil_material.h"
+#include "small_strain_overlay.h"
 
 namespace Kratos
 {
@@ -19,6 +19,7 @@ struct HardeningSoilMaterialState {
     double mPlasticShearStrain     = 0.0;
     double mPreconsolidationStress = 0.0;
     double mVoidRatio              = 0.0;
+    SmallStrainHistory mSmallStrain{};
 };
 
 /// Small-strain, effective-stress point update. The boundary uses Kratos signs
@@ -29,7 +30,8 @@ public:
     using MaterialState = HardeningSoilMaterialState;
 
     HardeningSoilIntegrator(const Properties&               rConstitutiveProperties,
-                            const ConstitutiveLawDimension& rStressDimension);
+                            const ConstitutiveLawDimension& rStressDimension,
+                            HardeningSoilMaterial::Model Variant = HardeningSoilMaterial::Model::Standard);
 
     [[nodiscard]] MaterialState Initialize(const Vector&        rEffectiveStress,
                                            const MaterialState* pHistory = nullptr) const;
