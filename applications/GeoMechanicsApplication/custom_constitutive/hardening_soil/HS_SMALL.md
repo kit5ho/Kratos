@@ -71,6 +71,10 @@ $5\sqrt{3}\,10^{-5}$. Retaining only the diagonals gives $3\sqrt{3}\,10^{-5}$.
 In a repeated principal subspace diagonalize the restricted history.
 This removes the arbitrary rotation of the eigenvectors inside a tie.
 An infinitesimal splitting of a tied direction can select another branch.
+A gap of at most $128u$ in the unit deviator is treated as a tie, where
+$u$ is double-precision machine epsilon. For close, distinct pairs up to
+$64\sqrt{u}$, project the original increment onto the pair in extended
+precision. Use the resolved gap in the frame derivative as well.
 Along proportional triaxial loading $g=|e_1-e_3|$. Simple shear with
 engineering strain $\gamma$ gives $g=\sqrt{3}|\gamma|/2$ since
 $H_{xy}=\gamma/2$ on the virgin branch. A symmetric cyclic excursion
@@ -82,7 +86,11 @@ $g=\sqrt{3/2}\|H\|_F$, its proportional-path invariant. This choice also
 defines the elastic predictor at a zero step. To avoid a spurious reversal
 from a displacement reset, use this branch when the deviator norm is at most
 $\max(\min(8u,\sqrt{u} g_0),128u\|H_{Voigt}\|_\infty)$, with double-precision
-machine epsilon $u$. True changes of direction can affect even small steps.
+machine epsilon $u$. This convention applies to the history alone. A
+small resolvable stress difference can still select a principal direction
+in the pressure derivative. The strain trace and its derivative are formed
+before scaling by the hardening factor to retain small volume changes as
+the Poisson ratio approaches one half.
 
 ## Stiffness and return
 

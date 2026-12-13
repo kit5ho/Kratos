@@ -517,4 +517,77 @@ KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_TensionWithShearAndCap, Krato
         if (stress[0] != stress[1] && stress[1] != stress[2]) CheckTangent(integrator, state, step);
     }
 }
+
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_ClosePrincipalStrains, KratosGeoMechanicsFastSuiteWithoutKernel)
+{
+    // A resolved pair separated by 4.25e-14 of the deviator norm. The
+    // stored components are for the displayed binary64 inputs, diagonalized
+    // at 75 decimal digits before the directional reset.
+    const auto integrator = Integrator{MakeHostunSmallStrainProperties(), ThreeDimensional{}, small};
+    auto state                 = ElasticState(integrator, 6);
+    state.mSmallStrain.mTensor = UblasUtilities::CreateVector(
+        {1.7430334340824046e-05, -1.3450438474440845e-05, -3.979895866383188e-06,
+         3.233153488351545e-05, 5.18673140526364e-05, -1.463449262167193e-05});
+    const Vector increment = UblasUtilities::CreateVector(
+        {-8.612760354730534e-06, 6.139161625403386e-06, 2.4735987293271456e-06,
+         1.695415694568446e-05, -1.0781135162574486e-05, 2.3671679550430193e-05});
+    const Vector expected = UblasUtilities::CreateVector(
+        {3.865649639385922e-06, -2.999600261372666e-06, 3.1590533271006456e-05,
+         3.929458654432538e-05, 2.6683099803784942e-05, 2.195027967296011e-05});
+    Matrix     tangent;
+    const auto result = integrator.Integrate(state, -increment, &tangent);
+    KRATOS_EXPECT_VECTOR_NEAR(result.mSmallStrain.mTensor, expected, 1.e-14);
+    KRATOS_EXPECT_NEAR(result.mSmallStrain.mMinimum, 1.7606298377535314, 1.e-10);
+    KRATOS_EXPECT_NEAR(result.mStressVector[0], -99.08644340905616, 1.e-8);
+}
+
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_NearlyHydrostatic, KratosGeoMechanicsFastSuiteWithoutKernel)
+{
+    // A shear perturbation below the history resolution can still split
+    // the elastic principal stresses. The derivative of the pressure
+    // integral follows the minor principal direction.
+    const auto integrator = Integrator{MakeHostunSmallStrainProperties(), ThreeDimensional{}, small};
+    auto state                 = ElasticState(integrator, 6);
+    state.mSmallStrain.mTensor = 1.e-5 * UblasUtilities::CreateVector({4., -6., 2., 3., -2., 1.});
+    for (const double shear : {1.e-17, 2.e-15}) {
+        const Vector increment =
+            UblasUtilities::CreateVector({1.e-5, 1.e-5, 1.e-5, shear, -.4 * shear, .6 * shear});
+        Matrix     tangent;
+        const auto result = integrator.Integrate(state, -increment, &tangent);
+        KRATOS_EXPECT_VECTOR_NEAR(result.mSmallStrain.mTensor, state.mSmallStrain.mTensor, 0.);
+        KRATOS_EXPECT_NEAR(tangent(0, 3), -306.49471351, 1.e-5);
+        KRATOS_EXPECT_NEAR(tangent(3, 3), 45829.27120817, 1.e-5);
+    }
+}
+
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_SmallTrace, KratosGeoMechanicsFastSuiteWithoutKernel)
+{
+    // Sum the represented input strains before scaling by h. A lost bit
+    // in the trace is multiplied by the large bulk modulus. For m = 3/4
+    // the elastic minor pressure is the fourth power of a linear function
+    // of the minor principal elastic predictor.
+    auto props = MakeHostunSmallStrainProperties();
+    props.SetValue(POISSON_UNLOADING_RELOADING, 0.4999999999999);
+    props.SetValue(GEO_HS_G0_REF, 168000. / (2. * (1. + props[POISSON_UNLOADING_RELOADING])));
+    const auto integrator      = Integrator{props, ThreeDimensional{}, small};
+    auto       state           = ElasticState(integrator, 6);
+    state.mSmallStrain.mTensor = 1.e-5 * UblasUtilities::CreateVector({4., -6., 2., 3., -2., 1.});
+    const Vector increment     = UblasUtilities::CreateVector(
+        {3.2000000000001e-05, -4.8999999999998996e-05, 1.7000000000001e-05, -2.1e-05, 1.2e-05, 1.6e-05});
+    const Vector expected =
+        UblasUtilities::CreateVector({102.74871235846231, 97.11425444705692, 101.70529422672058,
+                                      -0.7303926922192182, 0.41736725269669617, 0.5564896702622615});
+    Matrix     tangent;
+    const auto result = integrator.Integrate(state, -increment, &tangent);
+    KRATOS_EXPECT_VECTOR_NEAR(result.mStressVector, (-expected), 1.e-8);
+    // A shear perturbation has zero physical trace, including the
+    // dependence of the hardening factor on the increment.
+    for (std::size_t j = 3; j < 6; ++j) {
+        const Vector delta      = 1.e-10 * UnitVector(6, j);
+        const auto   plus       = integrator.Integrate(state, -increment + delta);
+        const auto   minus      = integrator.Integrate(state, -increment - delta);
+        const Vector difference = (plus.mStressVector - minus.mStressVector) / 2.e-10;
+        KRATOS_EXPECT_LT(norm_2(column(tangent, j) - difference) / norm_2(difference), 1.e-4);
+    }
+}
 } // namespace Kratos::Testing

@@ -54,6 +54,18 @@ double VolumetricStrain(const Vector& rIncrement)
     return (normal[0] + normal[2]) + normal[1];
 }
 
+// Apply the isotropic stiffness tensor per unit Young's modulus.
+// The trace can be much smaller than the individual scaled strains.
+void ApplyUnitStiffness(Vector& rStrain, double Volume, const Matrix& rStiffness)
+{
+    const double shear      = rStiffness(3, 3);
+    const double volumetric = rStiffness(0, 1) * Volume;
+    for (std::size_t i = 0; i < 3; ++i) {
+        rStrain[i] = 2.0 * shear * rStrain[i] + volumetric;
+    }
+    subrange(rStrain, 3, rStrain.size()) *= shear;
+}
+
 PrincipalMatrix NormalCompliance(double Nu)
 {
     return (1.0 + Nu) * IdentityMatrix(3) - ScalarMatrix(3, 3, Nu);
@@ -89,9 +101,9 @@ PrincipalVector Diagonal(const Matrix& rMatrix)
 }
 
 // A symmetric subgradient avoids selecting an arbitrary eigenvector at ties.
-PrincipalVector MinorGradient(const PrincipalVector& rStress)
+PrincipalVector MinorGradient(const PrincipalVector& rStress, double RelativeTolerance = relative_tolerance)
 {
-    const double tolerance = relative_tolerance * norm_inf(rStress);
+    const double tolerance = RelativeTolerance * norm_inf(rStress);
     if (rStress[0] - rStress[2] <= tolerance) return ScalarVector(3, 1.0 / 3.0);
     if (rStress[1] - rStress[2] <= tolerance) return Geo::PrincipalStresses{0.0, 0.5, 0.5}.Values();
     return Geo::PrincipalStresses{0.0, 0.0, 1.0}.Values();
@@ -141,14 +153,15 @@ struct Correction {
                                norm_inf(mShear.mDilatancyGradient) == 0.0);
     }
 
-    void RecoverElasticGaps()
+    void RecoverElasticGaps(bool ResolvedDeparture)
     {
         // Only the minor stress enters the modulus. Preserve both elastic
         // principal differences even below the tolerance on confinement.
         if (!IsElastic()) return;
         // Do not split a hydrostatic state by roundoff in the trial stress.
         const double gap = mTrial[0] - mTrial[2];
-        if (mStress[0] == mStress[2] && gap <= roundoff_tolerance * norm_inf(mTrial)) return;
+        if (!ResolvedDeparture && mStress[0] == mStress[2] && gap <= roundoff_tolerance * norm_inf(mTrial))
+            return;
         mStress[0] = mStress[2] + gap;
         mStress[1] = mStress[2] + (mTrial[1] - mTrial[2]);
     }
@@ -170,6 +183,7 @@ public:
                     const Matrix&                     rUnitStiffness,
                     const HardeningSoilMaterialState& rState,
                     const Vector&                     rIncrement,
+                    double                            VolumeIncrement,
                     bool                              AtCutOff,
                     const SmallStrainOverlay*         pOverlay)
         : mrMaterial(rMaterial),
@@ -181,14 +195,8 @@ public:
           mElasticIncrement(rIncrement),
           mrUnitStiffness(rUnitStiffness)
     {
-        // Collect the volumetric strain before multiplying by the Lamé coefficient.
-        mVolumeIncrement        = VolumetricStrain(rIncrement);
-        const double shear      = rUnitStiffness(3, 3);
-        const double volumetric = rUnitStiffness(0, 1) * mVolumeIncrement;
-        for (std::size_t i = 0; i < 3; ++i) {
-            mElasticIncrement[i] = 2.0 * shear * rIncrement[i] + volumetric;
-        }
-        subrange(mElasticIncrement, 3, rIncrement.size()) *= shear;
+        mVolumeIncrement = VolumeIncrement;
+        ApplyUnitStiffness(mElasticIncrement, mVolumeIncrement, mrUnitStiffness);
 
         auto [principal, directions] = mrMaterial.DecomposeStress(rState.mStressVector);
         mInitialConfinement          = std::max(0.0, principal[2]);
@@ -271,6 +279,14 @@ private:
     {
         const double u = mrMaterial.DilatancyThreshold();
         return 2.0 * u / (1.0 - u);
+    }
+
+    // On departure from an isotropic stress, a principal strain difference
+    // can be resolved even when the stress difference is near roundoff.
+    [[nodiscard]] bool HasResolvedStrainGap() const
+    {
+        return mpOverlay && mInitialMagnitude == mInitialConfinement &&
+               mPrincipalStrain[0] - mPrincipalStrain[2] > roundoff_tolerance * norm_inf(mPrincipalStrain);
     }
 
     [[nodiscard]] auto NormalStiffness() const { return subrange(mrUnitStiffness, 0, 3, 0, 3); }
@@ -1028,7 +1044,7 @@ Solution PrincipalReturn::SolveOnEdge(PrincipalVector Unknown, Edge ActiveEdge, 
         auto next = evaluate(refined);
         if (error(next) >= error(rPoint)) return;
         if (norm_inf(next.mResidual) > relative_tolerance * LocalScale(next.mStress)) return;
-        next.RecoverElasticGaps();
+        next.RecoverElasticGaps(HasResolvedStrainGap());
         if (IsAdmissible(next)) rPoint = std::move(next);
     };
     auto point = evaluate(Unknown);
@@ -1066,7 +1082,7 @@ Solution PrincipalReturn::SolveOnEdge(PrincipalVector Unknown, Edge ActiveEdge, 
                                       mInitialConfinement >= floor && point.mStress[2] >= floor;
             if (mStartsAtSwitch || mHoldMobilization || small_slip || neutral_cap) refine(point);
             if (neutral_cap) CheckNeutralCap(point);
-            point.RecoverElasticGaps();
+            point.RecoverElasticGaps(HasResolvedStrainGap());
             if (!IsAdmissible(point)) return std::nullopt;
             // Resolve a collapsed dilation interval on a one-sided branch.
             if (mHoldMobilization) {
@@ -1173,7 +1189,7 @@ Solution PrincipalReturn::TryUnloadingReturn(const PrincipalVector& rTrial)
         mrMaterial.DecomposeStress(mrState.mStressVector - elastic.mModulus * mElasticIncrement);
     elastic.mStress    = elastic.mTrial;
     elastic.mStress[2] = b;
-    elastic.RecoverElasticGaps();
+    elastic.RecoverElasticGaps(HasResolvedStrainGap());
     const auto&  r_stress  = elastic.mStress;
     const double q         = r_stress[0] - b;
     const double shifted   = b + mrMaterial.CohesionShift();
@@ -1479,6 +1495,7 @@ void PrincipalReturn::UpdateConstitutiveSensitivity(const Correction& rPoint,
     }
 
     const bool released = rPoint.IsElastic() && rPoint.mStress[0] == 0.;
+    const bool use_strain_gaps = rPoint.IsElastic() && !released && HasResolvedStrainGap();
     std::optional<SoilMaterial::ElasticRate> refined;
     if (rPoint.IsElastic()) {
         // The axis at a small gap and the active fraction in a short
@@ -1490,8 +1507,9 @@ void PrincipalReturn::UpdateConstitutiveSensitivity(const Correction& rPoint,
             std::max(std::abs(mInitialConfinement - floor), std::abs(rPoint.mStress[2] - floor));
         const double threshold   = std::sqrt(relative_tolerance);
         const double trial_scale = std::max(scale, mInitialMagnitude);
-        const bool   close    = rPoint.mEndDerivative != 0. && gap > relative_tolerance * scale &&
-                                gap <= threshold * trial_scale;
+        const bool   close       = rPoint.mEndDerivative != 0. &&
+                                   gap > (use_strain_gaps ? 0.0 : relative_tolerance * scale) &&
+                                   gap <= threshold * trial_scale;
         const bool   incoming = released && rPoint.mEndDerivative != 0.;
         if (incoming || close || distance <= threshold * LocalScale(rPoint.mStress)) {
             refined = mrMaterial.RefineElasticRate(mrState.mStressVector, mInitialDirections,
@@ -1521,7 +1539,7 @@ void PrincipalReturn::UpdateConstitutiveSensitivity(const Correction& rPoint,
         elastic             = prod(compliance, rPoint.mStress + Diagonal(previous));
     } else {
         loading            = ToPrincipalFrame(mElasticIncrement, r_axes);
-        elastic_derivative = prod(mrUnitStiffness, rIncrementDerivative);
+        if (!mpOverlay) elastic_derivative = prod(mrUnitStiffness, rIncrementDerivative);
     }
     double shear_ratio = rPoint.IsElastic() ? 1.0 : 0.0;
     if (hydrostatic) {
@@ -1531,7 +1549,9 @@ void PrincipalReturn::UpdateConstitutiveSensitivity(const Correction& rPoint,
     const double gap_tolerance  = relative_tolerance * LocalScale(rPoint.mTrial);
     const auto   load           = Diagonal(loading);
     const auto&  r_initial_axes = released ? r_axes : mInitialDirections;
-    const auto   minor          = released ? mInitialMinorGradient : MinorGradient(rPoint.mStress);
+    const auto   minor = released          ? mInitialMinorGradient
+                         : use_strain_gaps ? MinorGradient(mPrincipalStrain, roundoff_tolerance)
+                                           : MinorGradient(rPoint.mStress);
     const auto   stress_map = StressMap(mrMaterial, rPoint, load, minor, shear_ratio, end_slope);
 
     for (std::size_t j = 0; j < size; ++j) {
@@ -1551,23 +1571,35 @@ void PrincipalReturn::UpdateConstitutiveSensitivity(const Correction& rPoint,
             const double compliance = mrMaterial.CapCompliance(mrState.mPreconsolidationStress);
             noalias(history) += compliance * rSensitivity(size + 1, j) * rPoint.mCap.mNormal;
         }
+        // Differentiate h * de and h * tr(de) separately. Taking the trace
+        // after scaling would produce artificial volumetric rates in shear.
+        Vector step   = column(rIncrementDerivative, j);
+        double volume = 0.0;
+        if (mpOverlay) {
+            const double rate = mpOverlay->mLogHardeningDerivative[j];
+            volume = mpOverlay->mHardening * VolumetricStrain(step) + rate * mVolumeIncrement;
+            step *= mpOverlay->mHardening;
+            noalias(step) += rate * mrIncrement;
+            if (!use_strain) ApplyUnitStiffness(step, volume, mrUnitStiffness);
+        } else if (!use_strain) {
+            step = column(elastic_derivative, j);
+        } else if (rPoint.mIsochoric) {
+            volume = step[0] + step[1] + step[2];
+        }
         Matrix          rotated;
         PrincipalVector rhs = ZeroVector(3);
         if (use_strain) {
             // Differentiate the strain residual directly. Forming the
             // elastic trial stress first loses precision as nu approaches 1/2.
             rotated           = ToPrincipalFrame(previous, r_axes);
-            const auto step   = column(rIncrementDerivative, j);
             const auto strain = ToPrincipalStrainFrame(step, r_axes);
             rhs = prod(compliance, Diagonal(rotated)) + (change / rPoint.mModulus) * elastic +
                   rPoint.mModulus * (Diagonal(strain) + history);
             if (rPoint.mIsochoric) {
-                const double volume = step[0] + step[1] + step[2];
                 rhs += ScalarVector(3, rPoint.mModulus * nu * volume / (1.0 - 2.0 * nu));
             }
             noalias(rotated) += (rPoint.mModulus / (1.0 + nu)) * strain + change * loading;
         } else {
-            const auto   step  = column(elastic_derivative, j);
             const Vector trial = previous + rPoint.mModulus * step + change * mElasticIncrement;
             rotated            = ToPrincipalFrame(trial, r_axes);
             rhs                = Diagonal(rotated) - change * rPoint.mPlasticStress +
@@ -1710,9 +1742,11 @@ void HardeningSoilIntegrator::Advance(MaterialState& rState,
         overlay.emplace(mMaterial, rState.mSmallStrain, rIncrement, rIncrementDerivative, pSensitivity);
         scaled = overlay->mHardening * rIncrement;
     }
-    auto       system = PrincipalReturn{mMaterial, mUnitStiffness,
-                                        rState,    overlay ? scaled : rIncrement,
-                                        AtCutOff,  overlay ? &*overlay : nullptr};
+    // Form the small trace before scaling the components separately.
+    // Otherwise the bulk modulus amplifies their rounding errors.
+    const double volume = VolumetricStrain(rIncrement) * (overlay ? overlay->mHardening : 1.0);
+    auto         system = PrincipalReturn{
+        mMaterial, mUnitStiffness, rState, overlay ? scaled : rIncrement, volume, AtCutOff, overlay ? &*overlay : nullptr};
     const auto point  = system.Solve(Depth == max_subdivisions);
     // Resolve the jump in the mobilized flow by bisection. Use the incoming
     // branch on the last crossing interval unless the ratio stays at the jump.
@@ -1738,8 +1772,7 @@ void HardeningSoilIntegrator::Advance(MaterialState& rState,
     }
 
     if (pSensitivity) {
-        system.UpdateConstitutiveSensitivity(
-            *point, overlay ? overlay->mScaledDerivative : rIncrementDerivative, *pSensitivity);
+        system.UpdateConstitutiveSensitivity(*point, rIncrementDerivative, *pSensitivity);
         if (overlay) {
             const auto size                                          = rIncrement.size();
             subrange(*pSensitivity, size + 2, 2 * size + 3, 0, size) = overlay->mHistoryDerivative;

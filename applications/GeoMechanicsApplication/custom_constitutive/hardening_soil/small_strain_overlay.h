@@ -35,7 +35,7 @@ struct KRATOS_API(GEO_MECHANICS_APPLICATION) SmallStrainOverlay {
     double             mHardening       = 1.0;
     bool               mNeedsRefinement = false;
     Matrix             mHistoryDerivative;
-    Matrix             mScaledDerivative;
+    Vector             mLogHardeningDerivative;
     Vector             mLogScaleDerivative;
 };
 } // namespace Kratos
