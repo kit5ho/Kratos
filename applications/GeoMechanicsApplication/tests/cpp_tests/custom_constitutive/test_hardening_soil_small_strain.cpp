@@ -569,6 +569,29 @@ KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_ClosePrincipalStrains, Kratos
     KRATOS_EXPECT_NEAR(result.mStressVector[0], -99.08644340905616, 1.e-8);
 }
 
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_RestartCorrection, KratosGeoMechanicsFastSuiteWithoutKernel)
+{
+    // A displacement reset in a 3D footing leaves this oblique equilibrium
+    // correction (deviator norm 1.94e-15). Its direction is numerical noise.
+    const auto integrator = Integrator{MakeHostunSmallStrainProperties(), ThreeDimensional{}, small};
+    auto state = ElasticState(integrator, 6);
+    state.mSmallStrain.mTensor =
+        UblasUtilities::CreateVector({-3.0866e-4, 2.3635e-4, 7.3628e-5, -4.1380e-5, -2.1509e-5, -3.0384e-4});
+    state.mSmallStrain.mMinimum = 1.;
+    const Vector increment      = UblasUtilities::CreateVector(
+        {-1.8502e-16, 1.3402e-15, -1.0093e-15, 2.9398e-16, 1.0941e-15, -7.4427e-16});
+    Matrix     tangent;
+    const auto hold = integrator.Integrate(state, increment, &tangent);
+    KRATOS_EXPECT_VECTOR_NEAR(hold.mSmallStrain.mTensor, state.mSmallStrain.mTensor, 0.);
+    KRATOS_EXPECT_EQ(hold.mSmallStrain.mMinimum, state.mSmallStrain.mMinimum);
+    // The stress still responds to the small correction.
+    const Vector expected = state.mStressVector + prod(tangent, increment);
+    KRATOS_EXPECT_VECTOR_NEAR(hold.mStressVector, expected, 1.e-12);
+    KRATOS_EXPECT_GT(norm_2(hold.mStressVector - state.mStressVector), 1.e-11);
+    const auto resolved = integrator.Integrate(state, 1000. * increment);
+    KRATOS_EXPECT_GT(norm_2(resolved.mSmallStrain.mTensor - state.mSmallStrain.mTensor), 1.e-4);
+}
+
 KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_NearlyHydrostatic, KratosGeoMechanicsFastSuiteWithoutKernel)
 {
     // A shear perturbation below the history resolution can still split

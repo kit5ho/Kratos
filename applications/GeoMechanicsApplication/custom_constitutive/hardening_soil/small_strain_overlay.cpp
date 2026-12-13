@@ -248,12 +248,12 @@ SmallStrainOverlay::SmallStrainOverlay(const HardeningSoilMaterial& rMaterial,
     const auto   dev   = Deviator(rIncrement);
     const double norm  = norm_frobenius(dev);
     const double power = 1.0 + rMaterial.InitialModulusRatio();
-    // Strains are dimensionless. A stage reset can leave a few ulps of
-    // the unit reference length in the displacement gradient. Do not
-    // infer a reversal from this unresolved direction. Bound that absolute
-    // tolerance as well for materials with a very small threshold strain.
+    // Interpolation and re-equilibration at a displacement reset can leave
+    // roundoff in all six strain components. Allow 32 ulps at unit strain
+    // for the assembled gradient, capped relative to the material scale.
+    // Only the history stays stationary. Stress still uses the increment.
     constexpr double epsilon = std::numeric_limits<double>::epsilon();
-    const double resolution = std::min(8.0 * epsilon, std::sqrt(epsilon) * rMaterial.ThresholdStrain());
+    const double resolution = std::min(32.0 * epsilon, std::sqrt(epsilon) * rMaterial.ThresholdStrain());
     if (norm <= std::max(resolution, tolerance * norm_inf(rHistory.mTensor))) {
         mHistory   = rHistory;
         mStiffness = StationaryStiffness(rMaterial, rHistory);

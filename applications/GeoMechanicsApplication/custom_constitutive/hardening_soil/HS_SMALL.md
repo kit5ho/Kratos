@@ -85,8 +85,11 @@ unchanged and evaluate the instantaneous reloading tangent at
 $g=\sqrt{3/2}\|H\|_F$, its proportional-path invariant. This choice also
 defines the elastic predictor at a zero step. To avoid a spurious reversal
 from a displacement reset, use this branch when the deviator norm is at most
-$\max(\min(8u,\sqrt{u} g_0),128u\|H_{Voigt}\|_\infty)$, with double-precision
-machine epsilon $u$. This convention applies to the history alone. A
+$\max(\min(32u,\sqrt{u} g_0),128u\|H_{Voigt}\|_\infty)$, with double-precision
+machine epsilon $u$. The absolute bound allows for accumulated gradient
+roundoff across a displacement reset and its equilibrium correction.
+A prescribed reversal below this resolution will also retain the old
+history. This convention applies to the history alone. A
 small resolvable stress difference can still select a principal direction
 in the pressure derivative. The strain trace and its derivative are formed
 before scaling by the hardening factor to retain small volume changes as
