@@ -27,6 +27,7 @@ public:
     using PrincipalVector = Geo::PrincipalStresses::InternalVectorType;
     using PrincipalSystem = std::pair<PrincipalVector, Matrix>;
 
+    enum class Model { Standard, SmallStrain };
     enum class Dilatancy { Automatic, Suppressed, Mobilized };
 
     /// Gradients use (major, intermediate, minor) order on the bounded branch.
@@ -54,7 +55,17 @@ public:
         BoundedMatrix<double, 3, 3> mNormalDerivative = ZeroMatrix(3, 3);
     };
 
-    explicit HardeningSoilMaterial(const Properties& rMaterialProperties);
+    explicit HardeningSoilMaterial(const Properties& rMaterialProperties, Model Variant = Model::Standard);
+
+    [[nodiscard]] bool HasSmallStrain() const { return mStiffnessRatio > 0.0; }
+
+    [[nodiscard]] double StiffnessRatio() const { return mStiffnessRatio; }
+
+    [[nodiscard]] double ThresholdStrain() const { return mThresholdStrain; }
+
+    [[nodiscard]] double InitialModulusRatio() const { return mInitialModulusRatio; }
+
+    [[nodiscard]] double ReferenceEur() const { return mEurRef; }
 
     [[nodiscard]] std::size_t PropertyId() const { return mPropertyId; }
 
@@ -117,6 +128,8 @@ public:
     [[nodiscard]] double      InitialCap(const PrincipalVector& rStress) const;
 
 private:
+    [[nodiscard]] std::pair<double, double> SmallStrainDilatancy(double Mobilized) const;
+    void                                    CalibrateSmallStrain(double K, double EoedRef);
     void CalibrateCap(double K0, double EoedRef);
     template <typename T>
     [[nodiscard]] T PressureFactor(T Pressure) const;
@@ -132,6 +145,9 @@ private:
     double                  mCapAspectRatio         = 0.0;
     double                  mReferenceCapModulus    = 0.0;
     double                  mPreconsolidationStress = 0.0;
+    double                  mStiffnessRatio         = 0.0;
+    double                  mThresholdStrain        = 0.0;
+    double                  mInitialModulusRatio    = 0.0;
     double                  mE50Ref                 = 0.0;
     double                  mEurRef                 = 0.0;
     double                  mPoissonRatio           = 0.0;

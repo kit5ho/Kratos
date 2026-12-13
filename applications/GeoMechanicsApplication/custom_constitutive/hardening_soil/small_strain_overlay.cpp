@@ -1,0 +1,291 @@
+// KRATOS___
+//     //   ) )
+//    //         ___      ___
+//   //  ____  //___) ) //   ) )
+//  //    / / //       //   / /
+// ((____/ / ((____   ((___/ /  MECHANICS
+//
+//  License:         geo_mechanics_application/license.txt
+//
+
+#include "small_strain_overlay.h"
+
+#include "custom_utilities/math_utilities.hpp"
+#include "utilities/math_utils.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+
+namespace Kratos
+{
+namespace
+{
+using Tensor                 = Matrix;
+using PrincipalVector        = HardeningSoilMaterial::PrincipalVector;
+constexpr double coefficient = 0.385; // Benz (2007), p. 37
+constexpr double tolerance   = 128.0 * std::numeric_limits<double>::epsilon();
+
+Tensor Deviator(const Vector& rIncrement)
+{
+    Tensor result = MathUtils<>::StrainVectorToTensor(rIncrement);
+    // Subtract before summing to preserve exact isotropy and small deviators.
+    for (std::size_t i = 0; i < 3; ++i) {
+        result(i, i) =
+            ((rIncrement[i] - rIncrement[(i + 1) % 3]) + (rIncrement[i] - rIncrement[(i + 2) % 3])) / 3.0;
+    }
+    return result;
+}
+
+Tensor Rotate(const Tensor& rA, const Matrix& rAxes)
+{
+    return GeoMechanicsMathUtilities::RotateSecondOrderTensor(rA, rAxes);
+}
+
+double Product(const Tensor& rA, const Tensor& rB)
+{
+    double value = 0.0;
+    for (std::size_t i = 0; i < 3; ++i) {
+        value += inner_prod(row(rA, i), row(rB, i));
+    }
+    return value;
+}
+
+// Directional reset, Eqs. 6.1-6.6. In a repeated eigenspace the
+// eigenvectors of the restricted history pick the physical directions.
+class Reversal
+{
+public:
+    Reversal(const HardeningSoilMaterial& rMaterial, const Tensor& rIncrement, const Tensor& rOld)
+    {
+        std::tie(mValues, mAxes) =
+            rMaterial.DecomposeStress(-MathUtils<>::StressTensorToVector(rIncrement, 6));
+        mOld = Rotate(rOld, trans(mAxes));
+        for (std::size_t i = 0; i < 2; ++i) {
+            const auto j = i + 1;
+            if (std::abs(mValues[i] - mValues[j]) > tolerance) continue;
+            const double angle    = 0.5 * std::atan2(2.0 * mOld(i, j), mOld(i, i) - mOld(j, j));
+            Matrix       rotation = IdentityMatrix(3);
+            rotation(i, i) = rotation(j, j) = std::cos(angle);
+            rotation(j, i)                  = std::sin(angle);
+            rotation(i, j)                  = -rotation(j, i);
+            mAxes                           = prod(mAxes, rotation);
+            mOld                            = Rotate(rOld, trans(mAxes));
+            break;
+        }
+        const double threshold = tolerance * norm_frobenius(mOld);
+        for (std::size_t i = 0; i < 3; ++i) {
+            mReset[i] = std::abs(mValues[i]) > tolerance && std::abs(mOld(i, i)) > threshold &&
+                        mValues[i] * mOld(i, i) < 0.0;
+            if (mReset[i]) {
+                KRATOS_ERROR_IF_NOT(mOld(i, i) > -1.0)
+                    << "HS-Small history outside the small-strain domain";
+                mFactors[i] = 1.0 / std::sqrt(1.0 + mOld(i, i));
+                mReversed   = true;
+            }
+        }
+        if (!mReversed) return;
+        mStart = mOld;
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (mReset[i]) mStart(i, i) = 0.0;
+            for (std::size_t j = i + 1; j < 3; ++j) {
+                mStart(i, j) = mStart(j, i) = mOld(i, j) * mFactors[i] * mFactors[j];
+            }
+        }
+    }
+
+    [[nodiscard]] Tensor Start(const Tensor& rOld) const
+    {
+        return mReversed ? Rotate(mStart, mAxes) : rOld;
+    }
+
+    [[nodiscard]] Tensor Derivative(const Tensor& rOldRate, const Tensor& rDirectionRate) const
+    {
+        if (!mReversed) return rOldRate;
+        const auto direction = Rotate(rDirectionRate, trans(mAxes));
+        Tensor     spin      = ZeroMatrix(3, 3);
+        for (std::size_t i = 0; i < 3; ++i) {
+            for (std::size_t j = i + 1; j < 3; ++j) {
+                const double gap = mValues[j] - mValues[i];
+                if (std::abs(gap) > tolerance) {
+                    spin(i, j) = direction(i, j) / gap;
+                    spin(j, i) = -spin(i, j);
+                }
+            }
+        }
+        // Differentiate the two frame rotations as well as the diagonal
+        // inverse square roots. At a repeated increment take the derivative
+        // along the tied branch.
+        const Tensor local = Rotate(rOldRate, trans(mAxes));
+        Tensor       rate  = local + prod(mOld, spin) - prod(spin, mOld);
+        for (std::size_t i = 0; i < 2; ++i) {
+            const auto   j   = i + 1;
+            const double gap = mOld(j, j) - mOld(i, i);
+            if (std::abs(mValues[i] - mValues[j]) <= tolerance &&
+                std::abs(gap) > tolerance * norm_frobenius(mOld)) {
+                spin(i, j) = rate(i, j) / gap;
+                spin(j, i) = -spin(i, j);
+                rate       = local + prod(mOld, spin) - prod(spin, mOld);
+            }
+        }
+        Tensor updated = rate;
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (mReset[i]) updated(i, i) = 0.0;
+            for (std::size_t j = i + 1; j < 3; ++j) {
+                double value = rate(i, j) * mFactors[i] * mFactors[j];
+                if (mReset[i]) value -= 0.5 * mStart(i, j) * rate(i, i) / (1.0 + mOld(i, i));
+                if (mReset[j]) value -= 0.5 * mStart(i, j) * rate(j, j) / (1.0 + mOld(j, j));
+                updated(i, j) = updated(j, i) = value;
+            }
+        }
+        return Rotate(updated + prod(spin, mStart) - prod(mStart, spin), mAxes);
+    }
+
+private:
+    PrincipalVector       mValues = ZeroVector(3);
+    Matrix                mAxes;
+    Tensor                mOld;
+    Tensor                mStart;
+    std::array<bool, 3>   mReset{};
+    std::array<double, 3> mFactors{1.0, 1.0, 1.0};
+    bool                  mReversed = false;
+};
+
+struct Projection {
+    Projection(const Tensor& rDirection, const Tensor& rHistory)
+        : mProduct(prod(rDirection, rHistory)), mStrain(std::sqrt(3.0) * norm_frobenius(mProduct))
+    {
+    }
+
+    [[nodiscard]] double Derivative(const Tensor& rRate) const
+    {
+        return mStrain > 0.0 ? 3.0 * Product(mProduct, rRate) / mStrain : 0.0;
+    }
+
+    Tensor mProduct;
+    double mStrain;
+};
+
+// Integral mean of max(1,R/(1+b*g)^2). The crossing formula integrates
+// only the excess over the floor, avoiding cancellation near R=1.
+struct Average {
+    Average(double Initial, double Final, double Ratio, double Slope)
+    {
+        const double cutoff = (Ratio - 1.0) / (std::sqrt(Ratio) + 1.0) / Slope;
+        const double x      = 1.0 + Slope * Initial;
+        if (Initial >= cutoff) return;
+        if (Final <= cutoff) {
+            const double y = 1.0 + Slope * Final;
+            mValue         = Ratio / (x * y);
+            mFirst         = -mValue * Slope / x;
+            mLast          = -mValue * Slope / y;
+        } else {
+            const double fraction = (cutoff - Initial) / (Final - Initial);
+            const double excess   = Slope * (cutoff - Initial) / x;
+            mValue                = 1.0 + fraction * excess;
+            mFirst                = -fraction * Slope / x * (2.0 + excess - fraction);
+            mLast                 = -fraction * excess / (Final - Initial);
+        }
+    }
+
+    double mValue = 1.0;
+    double mFirst = 0.0;
+    double mLast  = 0.0;
+};
+
+} // namespace
+
+double SmallStrainOverlay::StationaryStiffness(const HardeningSoilMaterial& rMaterial,
+                                               const SmallStrainHistory&    rHistory)
+{
+    // No direction is defined. Use the proportional-path invariant.
+    const double strain =
+        std::sqrt(1.5) * norm_frobenius(MathUtils<>::StressVectorToTensor(rHistory.mTensor));
+    const double factor = 1.0 + 0.5 * coefficient * strain / rMaterial.ThresholdStrain();
+    return std::max(1.0, rMaterial.StiffnessRatio() / (factor * factor));
+}
+
+SmallStrainOverlay::SmallStrainOverlay(const HardeningSoilMaterial& rMaterial,
+                                       const SmallStrainHistory&    rHistory,
+                                       const Vector&                rIncrement,
+                                       const Matrix&                rIncrementDerivative,
+                                       const Matrix*                pSensitivity)
+{
+    const auto   size  = rIncrement.size();
+    const auto   dev   = Deviator(rIncrement);
+    const double norm  = norm_frobenius(dev);
+    const double power = 1.0 + rMaterial.InitialModulusRatio();
+    // Strains are dimensionless. A stage reset can leave a few ulps of
+    // the unit reference length in the displacement gradient. Do not
+    // infer a reversal from this unresolved direction. Bound that absolute
+    // tolerance as well for materials with a very small threshold strain.
+    constexpr double epsilon = std::numeric_limits<double>::epsilon();
+    const double resolution = std::min(8.0 * epsilon, std::sqrt(epsilon) * rMaterial.ThresholdStrain());
+    if (norm <= std::max(resolution, tolerance * norm_inf(rHistory.mTensor))) {
+        mHistory   = rHistory;
+        mStiffness = StationaryStiffness(rMaterial, rHistory);
+        mHardening = std::pow(mHistory.mMinimum, power);
+        if (pSensitivity) {
+            mScaledDerivative   = mHardening * rIncrementDerivative;
+            mLogScaleDerivative = ZeroVector(size);
+            mHistoryDerivative  = subrange(*pSensitivity, size + 2, 2 * size + 3, 0, size);
+        }
+        return;
+    }
+
+    const Tensor   direction = dev / norm;
+    const Tensor   old       = MathUtils<>::StressVectorToTensor(rHistory.mTensor);
+    const Reversal reversal(rMaterial, direction, old);
+    const Tensor   start = reversal.Start(old);
+    const Tensor   end   = start + dev;
+    mHistory.mTensor     = MathUtils<>::StressTensorToVector(end, size);
+    const Projection first(direction, start);
+    const Projection last(direction, end);
+    const double     ratio = rMaterial.StiffnessRatio();
+    const double     slope = coefficient / rMaterial.ThresholdStrain();
+    const Average    average(first.mStrain, last.mStrain, ratio, 0.5 * slope);
+    mStiffness = average.mValue;
+    // Both plastic mechanisms use the running primary minimum. A change
+    // of direction can lower it already at the start of this interval.
+    // Resolve this instantaneous change before refining the continuous
+    // part. Halving cannot reduce a jump at the incoming direction.
+    const double start_factor  = 1.0 + slope * first.mStrain;
+    const double end_factor    = 1.0 + slope * last.mStrain;
+    const double start_primary = ratio / (start_factor * start_factor);
+    const double end_primary   = ratio / (end_factor * end_factor);
+    const double minimum       = std::clamp(start_primary, 1.0, rHistory.mMinimum);
+    mHistory.mMinimum          = std::clamp(end_primary, 1.0, minimum);
+    mHardening                 = std::pow(std::sqrt(mHistory.mMinimum) * std::sqrt(minimum), power);
+    mNeedsRefinement           = minimum > 1.1 * mHistory.mMinimum;
+    if (!pSensitivity) return;
+
+    mScaledDerivative   = mHardening * rIncrementDerivative;
+    mLogScaleDerivative = ZeroVector(size);
+    mHistoryDerivative  = ZeroMatrix(size + 1, size);
+    for (std::size_t j = 0; j < size; ++j) {
+        const Tensor delta     = Deviator(column(rIncrementDerivative, j));
+        const Tensor unit_rate = (delta - Product(direction, delta) * direction) / norm;
+        const Vector previous  = subrange(column(*pSensitivity, j), size + 2, 2 * size + 2);
+        const Tensor start_rate = reversal.Derivative(MathUtils<>::StressVectorToTensor(previous), unit_rate);
+        const Tensor end_rate             = start_rate + delta;
+        auto         history_column       = column(mHistoryDerivative, j);
+        subrange(history_column, 0, size) = MathUtils<>::StressTensorToVector(end_rate, size);
+        const double a = first.Derivative(prod(unit_rate, start) + prod(direction, start_rate));
+        const double b = last.Derivative(prod(unit_rate, end) + prod(direction, end_rate));
+        const double old_rate           = (*pSensitivity)(2 * size + 2, j);
+        const double start_rate_minimum = start_primary <= 1.0 ? 0.0
+                                          : start_primary < rHistory.mMinimum
+                                              ? -2.0 * start_primary * slope * a / start_factor
+                                              : old_rate;
+        const double end_rate_minimum = end_primary <= 1.0 ? 0.0
+                                        : end_primary < minimum ? -2.0 * end_primary * slope * b / end_factor
+                                                                : start_rate_minimum;
+        mHistoryDerivative(size, j) = end_rate_minimum;
+        const double hardening_rate =
+            0.5 * power * (start_rate_minimum / minimum + end_rate_minimum / mHistory.mMinimum);
+        mLogScaleDerivative[j] = (average.mFirst * a + average.mLast * b) / mStiffness - hardening_rate;
+        noalias(column(mScaledDerivative, j)) += mHardening * hardening_rate * rIncrement;
+    }
+}
+} // namespace Kratos
