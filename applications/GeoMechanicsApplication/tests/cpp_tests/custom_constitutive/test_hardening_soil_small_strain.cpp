@@ -569,6 +569,23 @@ KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_ClosePrincipalStrains, Kratos
     KRATOS_EXPECT_NEAR(result.mStressVector[0], -99.08644340905616, 1.e-8);
 }
 
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_HistoryDomain, KratosGeoMechanicsFastSuiteWithoutKernel)
+{
+    const auto integrator = Integrator{MakeHostunSmallStrainProperties(), PlaneStrain{}, small};
+    auto       state      = ElasticState(integrator);
+    state.mSmallStrain.mTensor[3] = 0.99999;
+    state.mSmallStrain.mMinimum   = 1.;
+    const auto initial            = integrator.Initialize(state.mStressVector, &state);
+    // For pure tensor shear h, the minimum eigenvalue of I + H is 1 - |h|.
+    // An accepted increment must leave a state that can be restarted.
+    const Vector step = UblasUtilities::CreateVector({0., 0., 0., -4.e-5});
+    KRATOS_EXPECT_EXCEPTION_IS_THROWN(static_cast<void>(integrator.Integrate(initial, step)),
+                                      "Invalid HS-Small strain history");
+    const auto retry    = integrator.Integrate(initial, 0.25 * step);
+    const auto restored = integrator.Initialize(retry.mStressVector, &retry);
+    KRATOS_EXPECT_NEAR(restored.mSmallStrain.mTensor[3], 0.999995, 1.e-15);
+}
+
 KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_RestartCorrection, KratosGeoMechanicsFastSuiteWithoutKernel)
 {
     // A displacement reset in a 3D footing leaves this oblique equilibrium

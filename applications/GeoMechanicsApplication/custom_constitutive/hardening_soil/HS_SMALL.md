@@ -288,7 +288,10 @@ uses zero-based indices.
 | last (7 or 9) | $M$ | $M$ | dimensionless, $1\le M\le R$ |
 
 The four-component form includes hoop history in axisymmetry. Store
-**physical** tensor shears. Require $I+H$ positive definite when importing.
+**physical** tensor shears. Require $I+H$ positive definite both when
+importing a state and after each accepted subincrement. An increment that
+would prevent a future directional reset is rejected. Reduce the increment
+and check whether the imposed strain still permits small-strain kinematics.
 Initial effective stress must respect the tensile cutoff and lie inside
 or on the failure surface. Without supplied history, use $H=0$, $M=R$, $\kappa=B$ and the
 smallest enclosing cap, or the specified larger

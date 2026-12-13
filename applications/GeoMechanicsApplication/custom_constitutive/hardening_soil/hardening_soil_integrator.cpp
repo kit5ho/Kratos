@@ -1640,6 +1640,18 @@ bool IsFinite(const auto& rValues)
                        [](double Value) { return std::isfinite(Value); });
 }
 
+void CheckStrainHistory(const SoilMaterial& rMaterial, const Vector& rTensor)
+{
+    // A reversal can select any unit vector n. Eq. 6.6 requires
+    // 1 + n^T H n > 0 even for a direction not yet visited.
+    // The spectral radius of H is bounded by three times its largest entry.
+    if (norm_inf(rTensor) < 1.0 / 3.0) return;
+
+    const auto eigenvalues = rMaterial.PrincipalStresses(-rTensor);
+    KRATOS_ERROR_IF_NOT(eigenvalues[2] > -1.0)
+        << "Invalid HS-Small strain history in property with Id " << rMaterial.PropertyId();
+}
+
 } // namespace
 
 HardeningSoilIntegrator::HardeningSoilIntegrator(const Properties& rConstitutiveProperties,
@@ -1715,11 +1727,7 @@ HardeningSoilMaterialState HardeningSoilIntegrator::Initialize(const Vector& rEf
         << " in Hardening Soil property with Id " << mMaterial.PropertyId()
         << ". Required shear history >= " << shear.mHardening << ", cap >= " << cap;
     if (mMaterial.HasSmallStrain()) {
-        // A reversal can select any unit vector n. Eq. 6.6 requires
-        // 1 + n^T H n > 0 even for a direction not yet visited.
-        const auto eigenvalues = mMaterial.PrincipalStresses(-pHistory->mSmallStrain.mTensor);
-        KRATOS_ERROR_IF_NOT(eigenvalues[2] > -1.0)
-            << "Invalid HS-Small strain history in property with Id " << mMaterial.PropertyId();
+        CheckStrainHistory(mMaterial, pHistory->mSmallStrain.mTensor);
     }
     return {rEffectiveStress, pHistory->mPlasticShearStrain, pHistory->mPreconsolidationStress,
             pHistory->mVoidRatio, pHistory->mSmallStrain};
@@ -1778,7 +1786,10 @@ void HardeningSoilIntegrator::Advance(MaterialState& rState,
             subrange(*pSensitivity, size + 2, 2 * size + 3, 0, size) = overlay->mHistoryDerivative;
         }
     }
-    if (overlay) rState.mSmallStrain = std::move(overlay->mHistory);
+    if (overlay) {
+        CheckStrainHistory(mMaterial, overlay->mHistory.mTensor);
+        rState.mSmallStrain = std::move(overlay->mHistory);
+    }
     if (point->mApex) {
         rState.mStressVector.clear();
         return;
