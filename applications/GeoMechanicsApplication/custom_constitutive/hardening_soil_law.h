@@ -56,6 +56,14 @@ public:
                      const Vector&           rNewValue,
                      const ProcessInfo&      rCurrentProcessInfo) override;
 
+protected:
+    HardeningSoilLaw() = default;
+
+    [[nodiscard]] virtual HardeningSoilMaterial::Model GetModel() const
+    {
+        return HardeningSoilMaterial::Model::Standard;
+    }
+
 private:
     std::unique_ptr<ConstitutiveLawDimension> mpConstitutiveDimension;
     std::optional<HardeningSoilIntegrator>    mIntegrator;
@@ -68,9 +76,26 @@ private:
     [[nodiscard]] HardeningSoilMaterialState TrialState(Parameters& rParameters, Matrix* pTangent);
 
     friend Serializer;
-    HardeningSoilLaw() = default;
     void save(Serializer& rSerializer) const override;
     void load(Serializer& rSerializer) override;
+};
+
+/// Benz HS-Small with Mohr-Coulomb failure. A distinct dynamic type
+/// preserves the model choice when a constitutive law is deserialized.
+class KRATOS_API(GEO_MECHANICS_APPLICATION) HardeningSoilSmallStrainLaw final : public HardeningSoilLaw
+{
+public:
+    KRATOS_CLASS_POINTER_DEFINITION(HardeningSoilSmallStrainLaw);
+    using HardeningSoilLaw::HardeningSoilLaw;
+
+private:
+    friend Serializer;
+    HardeningSoilSmallStrainLaw() = default;
+
+    [[nodiscard]] HardeningSoilMaterial::Model GetModel() const override
+    {
+        return HardeningSoilMaterial::Model::SmallStrain;
+    }
 };
 
 } // namespace Kratos

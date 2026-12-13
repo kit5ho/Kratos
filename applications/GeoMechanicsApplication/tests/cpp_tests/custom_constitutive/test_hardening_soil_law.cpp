@@ -470,4 +470,91 @@ KRATOS_TEST_CASE_IN_SUITE(HardeningSoilLaw_RechecksRestartHistory, KratosGeoMech
                                       "InitializeMaterialResponseCauchy");
 }
 
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_RegisteredCloneAndRestart, KratosGeoMechanicsFastSuite)
+{
+    for (const auto size : {4u, 6u}) {
+        const auto name = size == 4 ? "GeoHardeningSoilSmallStrainLawPlaneStrain" : "GeoHardeningSoilSmallStrainLaw3D";
+        auto p_law        = KratosComponents<ConstitutiveLaw>::Get(name).Clone();
+        auto point        = MaterialPoint{size};
+        point.mProperties = MakeHostunSmallStrainProperties();
+        point.mProperties.SetValue(GEO_HS_INITIAL_VOID_RATIO, 0.89);
+        point.mProperties.SetValue(GEO_HS_CRITICAL_VOID_RATIO, 1.0);
+        point.Initialize(*p_law);
+        const auto original = GetVector(*p_law, STATE_VARIABLES);
+        KRATOS_EXPECT_EQ(original.size(), size + 4);
+        KRATOS_EXPECT_NEAR(original[size + 3], 2.8, 1.e-14);
+
+        point.mStrain[0] = -5.e-5;
+        point.mStrain[3] = 2.e-5;
+        if (size == 6) point.mStrain[5] = 4.e-5;
+        const auto initial_stress = point.mStress;
+        point.Calculate(*p_law, false, true);
+        KRATOS_EXPECT_VECTOR_NEAR(point.mStress, initial_stress, 0.);
+        KRATOS_EXPECT_GT(norm_frobenius(point.mTangent), 0.);
+        point.mTangent.clear();
+        point.Calculate(*p_law, true, false);
+        KRATOS_EXPECT_EQ(norm_frobenius(point.mTangent), 0.);
+        const auto trial = point.mStress;
+        point.mStrain[1] = std::numeric_limits<double>::quiet_NaN();
+        KRATOS_EXPECT_EXCEPTION_IS_THROWN(point.Commit(*p_law), "Invalid Hardening Soil increment");
+        KRATOS_EXPECT_VECTOR_NEAR(GetVector(*p_law, STATE_VARIABLES), original, 0.);
+        point.mStrain[1] = 0.;
+        point.Commit(*p_law);
+        KRATOS_EXPECT_VECTOR_NEAR(GetVector(*p_law, CAUCHY_STRESS_VECTOR), trial, 0.);
+        const auto peak = GetVector(*p_law, STATE_VARIABLES);
+        KRATOS_EXPECT_NEAR(peak[6], -1.e-5, 1.e-15);
+        KRATOS_EXPECT_LT(peak[size + 3], original[size + 3]);
+
+        auto p_clone    = p_law->Clone();
+        auto serializer = StreamSerializer{};
+        serializer.save("Law", p_law);
+        ConstitutiveLaw::Pointer p_restored;
+        serializer.load("Law", p_restored);
+        for (const double change : {1.e-5, -4.e-6, 7.e-6, -0.0002}) {
+            point.mStrain[0] += change;
+            const auto history = GetVector(*p_law, STATE_VARIABLES);
+            point.Calculate(*p_law, true, true);
+            const auto stress  = point.mStress;
+            const auto tangent = point.mTangent;
+            point.Commit(*p_law);
+            for (auto& p_copy : {p_clone, p_restored}) {
+                KRATOS_EXPECT_VECTOR_NEAR(GetVector(*p_copy, STATE_VARIABLES), history, 0.);
+                point.Calculate(*p_copy, true, true);
+                KRATOS_EXPECT_VECTOR_NEAR(point.mStress, stress, 1.e-10);
+                KRATOS_EXPECT_MATRIX_NEAR(point.mTangent, tangent, 1.e-7);
+                point.Commit(*p_copy);
+                KRATOS_EXPECT_VECTOR_NEAR(GetVector(*p_copy, STATE_VARIABLES),
+                                          GetVector(*p_law, STATE_VARIABLES), 1.e-12);
+            }
+        }
+    }
+}
+
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_RejectsIncompatibleState, KratosGeoMechanicsFastSuiteWithoutKernel)
+{
+    auto law          = HardeningSoilSmallStrainLaw{std::make_unique<PlaneStrain>()};
+    auto point        = MaterialPoint{};
+    point.mProperties = MakeHostunSmallStrainProperties();
+    point.Initialize(law);
+    const auto original = GetVector(law, STATE_VARIABLES);
+    const auto set      = [&](const Vector& rHistory) {
+        law.SetValue(STATE_VARIABLES, rHistory, point.mProcessInfo);
+    };
+    KRATOS_EXPECT_EXCEPTION_IS_THROWN(set(ZeroVector(3)), "HS-Small STATE_VARIABLES");
+    auto history = original;
+    history[6]   = std::numeric_limits<double>::infinity();
+    KRATOS_EXPECT_EXCEPTION_IS_THROWN(set(history), "HS-Small STATE_VARIABLES");
+    history[6] = -4.e-5;
+    history[7] = 0.99;
+    KRATOS_EXPECT_EXCEPTION_IS_THROWN(set(history), "HS-Small STATE_VARIABLES");
+    history[7] = 2.9;
+    KRATOS_EXPECT_EXCEPTION_IS_THROWN(set(history), "Incompatible STATE_VARIABLES");
+    KRATOS_EXPECT_VECTOR_NEAR(GetVector(law, STATE_VARIABLES), original, 0.);
+    history[7] = 2.0;
+    history[6] = -1.1;
+    KRATOS_EXPECT_EXCEPTION_IS_THROWN(set(history), "HS-Small strain history");
+    history[6] = -4.e-5;
+    set(history);
+    KRATOS_EXPECT_VECTOR_NEAR(GetVector(law, STATE_VARIABLES), history, 0.);
+}
 } // namespace Kratos::Testing
