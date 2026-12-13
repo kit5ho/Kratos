@@ -20,7 +20,9 @@ namespace Kratos
 {
 class ConstitutiveLawDimension;
 
-/// Material constants and equations in compression-positive principal coordinates.
+/// Material equations in compression-positive principal coordinates. For
+/// HS-Small the return uses pressures measured from the tensile cutoff,
+/// i.e. add TensileStrength() to physical principal stresses and cap pressure.
 class KRATOS_API(GEO_MECHANICS_APPLICATION) HardeningSoilMaterial
 {
 public:
@@ -58,6 +60,8 @@ public:
     explicit HardeningSoilMaterial(const Properties& rMaterialProperties, Model Variant = Model::Standard);
 
     [[nodiscard]] bool HasSmallStrain() const { return mStiffnessRatio > 0.0; }
+
+    [[nodiscard]] double TensileStrength() const { return mTensileStrength; }
 
     [[nodiscard]] double StiffnessRatio() const { return mStiffnessRatio; }
 
@@ -145,6 +149,7 @@ private:
     double                  mCapAspectRatio         = 0.0;
     double                  mReferenceCapModulus    = 0.0;
     double                  mPreconsolidationStress = 0.0;
+    double                  mTensileStrength        = 0.0;
     double                  mStiffnessRatio         = 0.0;
     double                  mThresholdStrain        = 0.0;
     double                  mInitialModulusRatio    = 0.0;

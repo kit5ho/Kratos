@@ -140,6 +140,16 @@ HardeningSoilMaterial::HardeningSoilMaterial(const Properties& rMaterialProperti
             << "HS-Small requires nonnegative peak GEO_DILATANCY_ANGLE in property with Id " << mPropertyId;
     }
     CalibrateCap(rMaterialProperties[K0_NC], rMaterialProperties[GEO_HS_EOED_REF]);
+    if (HasSmallStrain() && rMaterialProperties.Has(GEO_TENSILE_STRENGTH)) {
+        // Benz Eq. 7.87. Translate *after* the physical K0 calibration.
+        // (s_i + T) + (a - T) leaves all shifted pressures unchanged.
+        check.SingleUseBounds(AllInclusive).Check(GEO_TENSILE_STRENGTH, 0.0, mShift);
+        mTensileStrength = rMaterialProperties[GEO_TENSILE_STRENGTH];
+        mReferencePressure += mTensileStrength;
+        mPressureFloor += mTensileStrength;
+        mShift -= mTensileStrength;
+        if (mPreconsolidationStress > 0.0) mPreconsolidationStress += mTensileStrength;
+    }
     if (HasSmallStrain()) {
         KRATOS_ERROR_IF_NOT(std::isfinite(mEurRef * mStiffnessRatio) && std::isfinite(std::pow(mStiffnessRatio, 1.0 + mInitialModulusRatio)))
             << "GEO_HS_G0_REF gives nonfinite stiffness or hardening in property with Id " << mPropertyId;
@@ -653,8 +663,11 @@ double HardeningSoilMaterial::InitialCap(const PrincipalVector& rStress) const
     const double     deficit   = required - mPreconsolidationStress;
     KRATOS_ERROR_IF(mPreconsolidationStress > 0.0 && deficit > tolerance)
         << "GEO_PRECONSOLIDATION_STRESS in property with Id " << mPropertyId << " is "
-        << mPreconsolidationStress << " but must be at least " << required;
-    const double initial = std::max(required, mPreconsolidationStress);
+        << mPreconsolidationStress - mTensileStrength << " but must be at least "
+        << required - mTensileStrength;
+    // When the initial stress is tensile, the physical cap intercept
+    // still starts at zero or above.
+    const double initial = std::max({required, mPreconsolidationStress, mTensileStrength});
     KRATOS_ERROR_IF(mExponent == 1.0 && initial + mShift <= 0.0)
         << "m=1 needs positive initial shifted pressure in property with Id " << mPropertyId;
     return initial;

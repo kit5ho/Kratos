@@ -163,6 +163,30 @@ The optional void ratio obeys $1+e_v=(1+e_{v,n})\exp(-\mathrm{tr}\Delta e)$
 using physical **total** strain. The existing void limit suppresses positive
 dilation while allowing contraction.
 
+### Tensile cutoff
+
+Use `GEO_TENSILE_STRENGTH` for a nonnegative maximum tensile stress $T$,
+in the same units as cohesion (Eq. 7.87). It defaults to zero and cannot
+exceed $c\cot\phi$, the tensile stress at the MC apex. In compression-positive
+coordinates the admissible principal stresses satisfy $s_i\ge -T$.
+The HS-Small solver first seeks an interior or boundary solution of the
+shear and cap equations. For a tensile return it fixes one, two or all
+three principal stresses at $-T$, solves the free principal strain equations
+with the same shear and cap evolution, and checks the nonnegative normal
+extensions on the active planes. The corner check allows the cap and shear
+flows to partition between tied faces. With zero cohesion and dilation the
+tensile normals allow expansion at the apex, where shear by itself has
+zero plastic volume.
+
+Internally the return translates pressures by $T$ and reduces the cohesion
+shift by $T$. This keeps $b+a$, $p+a$, the pressure factor, strength and
+cap growth unchanged. The calibration takes place before translation.
+Stress and cap pressure in output and restart files use the physical datum.
+With the tensile planes active, the tangent projects perturbations onto
+the free equations and includes rotation of the principal frame.
+A fully released point has zero stiffness for further opening. Check
+boundary conditions for unconstrained modes if several points release.
+
 ### Mobilized flow
 
 For each active pair take $u=q/[q+2(b+a)]$ and
@@ -231,8 +255,8 @@ uses zero-based indices.
 
 The four-component form includes hoop history in axisymmetry. Store
 **physical** tensor shears. Require $I+H$ positive definite when importing.
-Initial effective stress must be compressive and inside or on the failure
-surface. Without supplied history, use $H=0$, $M=R$, $\kappa=B$ and the
+Initial effective stress must respect the tensile cutoff and lie inside
+or on the failure surface. Without supplied history, use $H=0$, $M=R$, $\kappa=B$ and the
 smallest enclosing cap, or the specified larger
 `GEO_PRECONSOLIDATION_STRESS`. This defines a fresh history at the
 initial stress. A geological loading path must be applied or transferred
@@ -274,7 +298,7 @@ cd tests
 python3 -m unittest -v test_hardening_soil_small_strain
 ```
 
-The solver rejects unsupported tensile returns after bounded subdivision.
+A local step without an admissible return is rejected after bounded subdivision.
 Check the loading path, confinement, contact, mesh and increment sensitivity
 in boundary-value problems. A reversal after a large loading step can be
 difficult for global Newton iterations. Passing material tests cannot

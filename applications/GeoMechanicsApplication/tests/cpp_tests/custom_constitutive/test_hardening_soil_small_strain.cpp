@@ -78,7 +78,11 @@ void CheckTangent(const Integrator& rIntegrator, const Integrator::MaterialState
             const auto   minus      = rIntegrator.Integrate(rState, rStep - h * direction);
             const Vector difference = (plus.mStressVector - minus.mStressVector) / (2.0 * h);
             SCOPED_TRACE(::testing::Message() << "Column " << j << ", step " << h);
-            KRATOS_EXPECT_LT(norm_2(analytic - difference) / norm_2(difference), 1.e-4);
+            if (norm_2(difference) == 0.0) {
+                KRATOS_EXPECT_EQ(norm_2(analytic), 0.0);
+            } else {
+                KRATOS_EXPECT_LT(norm_2(analytic - difference) / norm_2(difference), 1.e-4);
+            }
         }
     }
 }
@@ -387,5 +391,130 @@ KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_ChangeOfDirectionAtStart, Kra
     auto state         = integrator.Initialize(Isotropic(100., 6));
     state.mSmallStrain = old;
     CheckTangent(integrator, state, -1.e5 * turn);
+}
+
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_TensionStrength, KratosGeoMechanicsFastSuiteWithoutKernel)
+{
+    auto props = MakeHostunSmallStrainProperties();
+    for (const double invalid :
+         {-1., .01, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
+        props.SetValue(GEO_TENSILE_STRENGTH, invalid);
+        KRATOS_EXPECT_EXCEPTION_IS_THROWN((Integrator{props, PlaneStrain{}, small}),
+                                          "GEO_TENSILE_STRENGTH");
+    }
+    props.SetValue(GEO_COHESION, 4.);
+    props.SetValue(GEO_TENSILE_STRENGTH, 1.);
+    const auto integrator = Integrator{props, PlaneStrain{}, small};
+    const auto tension    = Isotropic(-1.);
+    const auto state      = integrator.Initialize(tension);
+    KRATOS_EXPECT_VECTOR_NEAR(state.mStressVector, tension, 0.);
+    KRATOS_EXPECT_NEAR(state.mPreconsolidationStress, 0., 1.e-14);
+    KRATOS_EXPECT_EXCEPTION_IS_THROWN((void)integrator.Initialize(Isotropic(-1.01)),
+                                      "Inadmissible initial effective stress");
+
+    props.SetValue(GEO_PRECONSOLIDATION_STRESS, 4.);
+    const auto overconsolidated = Integrator{props, PlaneStrain{}, small};
+    KRATOS_EXPECT_NEAR(overconsolidated.Initialize(Isotropic(2.)).mPreconsolidationStress, 4., 1.e-14);
+    KRATOS_EXPECT_EXCEPTION_IS_THROWN((void)overconsolidated.Initialize(Isotropic(10.)),
+                                      "is 4 but must be at least 10");
+}
+
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_TensionPlanes, KratosGeoMechanicsFastSuiteWithoutKernel)
+{
+    // Prescribe the elastic strain that produces the desired stress, then
+    // add extension normal to each active cutoff plane. The minor stress
+    // remains below the stiffness floor, so the modulus is constant.
+    auto props = MakeHostunSmallStrainProperties();
+    props.SetValue(GEO_HS_G0_REF, 24000.);
+    props.SetValue(GEO_COHESION, 4.);
+    const auto   modulus = Material{props, small}.Eur(0.);
+    const double nu      = props[POISSON_UNLOADING_RELOADING];
+    for (const double strength : {0., 1.}) {
+        props.SetValue(GEO_TENSILE_STRENGTH, strength);
+        const auto integrator         = Integrator{props, ThreeDimensional{}, small};
+        auto       state              = integrator.Initialize(Isotropic(0., 6));
+        state.mPreconsolidationStress = 500.;
+        state.mPlasticShearStrain     = .3;
+        for (const std::size_t count : {1u, 2u, 3u}) {
+            Vector target = Isotropic(-strength, 6);
+            for (std::size_t i = 0; i < 3 - count; ++i)
+                target[i] = static_cast<double>(i) - 3.;
+            Vector step = ZeroVector(6);
+            for (std::size_t i = 0; i < 3; ++i) {
+                step[i] = ((1. + nu) * target[i] - nu * sum(target)) / modulus;
+                if (i >= 3 - count) step[i] += .0002 * (1. + i);
+            }
+            Matrix     tangent;
+            const auto result = integrator.Integrate(state, step, &tangent);
+            KRATOS_EXPECT_VECTOR_NEAR(result.mStressVector, target, 1.e-9);
+            KRATOS_EXPECT_NEAR(result.mPreconsolidationStress, 500., 1.e-10);
+            KRATOS_EXPECT_NEAR(result.mPlasticShearStrain, .3, 1.e-12);
+            KRATOS_EXPECT_NEAR(tangent(2, 2), 0., 1.e-10);
+            if (count == 1) {
+                KRATOS_EXPECT_NEAR(tangent(0, 0), modulus / (1. - nu * nu), 1.e-7);
+                KRATOS_EXPECT_NEAR(tangent(1, 0), nu * modulus / (1. - nu * nu), 1.e-7);
+            } else if (count == 2) {
+                KRATOS_EXPECT_NEAR(tangent(0, 0), modulus, 1.e-7);
+            } else {
+                KRATOS_EXPECT_MATRIX_NEAR(tangent, ZeroMatrix(6, 6), 1.e-10);
+            }
+            CheckTangent(integrator, state, step);
+            const auto restored   = integrator.Initialize(result.mStressVector, &result);
+            const auto compressed = integrator.Integrate(restored, Isotropic(1.e-6, 6));
+            KRATOS_EXPECT_LT(compressed.mStressVector[2], strength);
+        }
+    }
+}
+
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_ZeroDilationRelease, KratosGeoMechanicsFastSuiteWithoutKernel)
+{
+    const auto props      = MakeHostunSmallStrainProperties();
+    const auto integrator = Integrator{props, PlaneStrain{}, small};
+    auto       state      = integrator.Initialize(Isotropic(.002));
+    Matrix     tangent;
+    for (int i = 0; i < 2; ++i) {
+        const auto step = UblasUtilities::CreateVector({.0001, .00008, .00009, -1.e-6});
+        state           = integrator.Integrate(state, step, &tangent);
+        KRATOS_EXPECT_VECTOR_NEAR(state.mStressVector, ZeroVector(4), 1.e-12);
+        KRATOS_EXPECT_MATRIX_NEAR(tangent, ZeroMatrix(4, 4), 1.e-10);
+        KRATOS_EXPECT_NEAR(state.mPreconsolidationStress, .002, 1.e-12);
+    }
+}
+
+KRATOS_TEST_CASE_IN_SUITE(HardeningSoilSmallStrain_TensionWithShearAndCap, KratosGeoMechanicsFastSuiteWithoutKernel)
+{
+    // Inverse test. Prescribe an admissible stress with an active tension
+    // plane and construct the total strain from the three flow components.
+    auto props = MakeHostunSmallStrainProperties();
+    props.SetValue(GEO_HS_G0_REF, 24000.);
+    props.SetValue(GEO_COHESION, 4.);
+    const auto material   = Material{props, small};
+    const auto integrator = Integrator{props, PlaneStrain{}, small};
+    const auto state      = integrator.Initialize(Isotropic(0.));
+    const auto modulus    = material.Eur(0.);
+    const auto nu         = material.PoissonRatio();
+    for (const auto& stress :
+         {Geo::PrincipalStresses{2., .8, 0.}.Values(), Geo::PrincipalStresses{2., 2., 0.}.Values(),
+          Geo::PrincipalStresses{2., 0., 0.}.Values()}) {
+        const auto   shear = material.CalculateShear(stress[0], 0.);
+        const auto   cap   = material.CalculateCap(stress);
+        const double volume =
+            cap.mPressure * material.ReferenceEur() / (modulus * material.ReferenceCapModulus());
+        auto direction = shear.FlowDirection();
+        if (stress[0] == stress[1]) direction[0] = direction[1] = direction[0] / 2.;
+        if (stress[1] == stress[2]) direction[1] = direction[2] = direction[2] / 2.;
+        Vector step = ZeroVector(4);
+        for (std::size_t i = 0; i < 3; ++i) {
+            step[i] = (nu * sum(stress) - (1. + nu) * stress[i]) / modulus -
+                      shear.mHardening * direction[i] - volume * cap.mNormal[i];
+            if (stress[i] == 0.) step[i] += .0004;
+        }
+        const auto result = integrator.Integrate(state, step);
+        for (std::size_t i = 0; i < 3; ++i)
+            KRATOS_EXPECT_NEAR(result.mStressVector[i], -stress[i], 1.e-8);
+        KRATOS_EXPECT_NEAR(result.mPlasticShearStrain, shear.mHardening, 1.e-11);
+        KRATOS_EXPECT_NEAR(result.mPreconsolidationStress, cap.mPressure, 1.e-8);
+        if (stress[0] != stress[1] && stress[1] != stress[2]) CheckTangent(integrator, state, step);
+    }
 }
 } // namespace Kratos::Testing

@@ -31,6 +31,7 @@ class KratosGeoMechanicsHardeningSoilSmallStrainTests(KratosUnittest.TestCase):
                 law = properties[Kratos.CONSTITUTIVE_LAW]
                 self.assertTrue(law.IsIncremental())
                 self.assertEqual(law.GetStrainSize(), size)
+                self.assertEqual(properties[Geo.GEO_TENSILE_STRENGTH], 0.0)
                 self.assertEqual(properties[Geo.GEO_HS_G0_REF], 67200.0)
                 self.assertEqual(properties[Geo.GEO_HS_GAMMA_0_7], 0.0001)
 

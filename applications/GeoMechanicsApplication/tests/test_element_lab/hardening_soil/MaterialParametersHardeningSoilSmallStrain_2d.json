@@ -19,6 +19,7 @@
                 "POISSON_UNLOADING_RELOADING": 0.25,
                 "K0_NC": 0.44,
                 "GEO_COHESION": 0.0,
+                "GEO_TENSILE_STRENGTH": 0.0,
                 "GEO_FRICTION_ANGLE": 34.0,
                 "GEO_DILATANCY_ANGLE": 0.0,
                 "GEO_HS_FAILURE_RATIO": 0.9,
