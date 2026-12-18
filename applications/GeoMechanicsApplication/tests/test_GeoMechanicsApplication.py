@@ -29,6 +29,8 @@ from test_consecutive_pipe_lines import TestConsecutivePipeLines
 from test_line_loads import KratosGeoMechanicsLineLoadTests
 from test_element_lab import KratosGeoMechanicsLabElementTests
 from test_hardening_soil import KratosGeoMechanicsHardeningSoilStageTests
+from test_hardening_soil_small_strain import (
+    KratosGeoMechanicsHardeningSoilSmallStrainTests, KratosGeoMechanicsHardeningSoilSmallStrainValidationTests)
 from test_hardening_soil_validation import KratosGeoMechanicsHardeningSoilValidationTests
 from test_hardening_soil_footing import KratosGeoMechanicsHardeningSoilFootingTests
 from test_parameter_field import KratosGeoMechanicsParameterFieldTests
@@ -111,6 +113,7 @@ def AssembleTestSuites():
                         KratosGeoMechanicsCurvedBeamElementTests,
                         KratosGeoMechanicsLabElementTests,
                         KratosGeoMechanicsHardeningSoilStageTests,
+                        KratosGeoMechanicsHardeningSoilSmallStrainTests,
                         KratosGeoMechanicsParameterFieldTests,
                         KratosGeoMechanicsNormalLoad1DTests,
                         KratosGeoMechanicsK0ProcedureProcessTests,
@@ -173,6 +176,7 @@ def AssembleTestSuites():
     # Create an array with all long tests only for validations
     valid_test_cases = [
                         KratosGeoMechanicsHardeningSoilValidationTests,
+                        KratosGeoMechanicsHardeningSoilSmallStrainValidationTests,
                         KratosGeoMechanicsHardeningSoilFootingTests,
                         KratosGeoMechanicsAbsorbingBoundaryColumn3DTests,
                         TestConsecutivePipeLines,
