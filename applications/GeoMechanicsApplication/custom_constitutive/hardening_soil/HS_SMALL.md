@@ -400,3 +400,70 @@ in boundary-value problems. A reversal after a large loading step can be
 difficult for global Newton iterations. Passing material tests cannot
 establish settlement or pore pressure accuracy for a site. The model omits
 creep, cyclic accumulation laws, liquefaction mechanisms and finite strains.
+
+#### Recovery after an inadmissible trial
+
+The [three-dimensional footing reversal test](../../tests/cpp_tests/custom_constitutive/test_hardening_soil_law.cpp)
+replays one integration point at the start of the first unload of the Texas
+North footing. At about 4,500 kN, a Newton trial for a 0.25 mm unloading
+increment proposed an engineering shear increment $\Delta\gamma_{yz}$ of
+about $-3.28$. This is an intermediate iterate. It would make $I+H$
+indefinite. The material must reject the trial both with and without a
+tangent request and preserve the last committed stress and history.
+
+The test then supplies the converged strain increment from a retry at
+0.125 mm. Its shear component is about $-5.87\times10^{-5}$. The updated
+stress and history must agree with an untouched clone of the original
+material point. The test supplies both increments explicitly. A global
+solution strategy still needs to handle the rejection and decide whether
+to retry.
+
+```sh
+KratosGeoMechanicsCoreTest --gtest_filter='*HardeningSoilSmallStrain_TrialRetryAtFootingReversal'
+```
+
+#### Checks against measurements
+
+The comparisons below are research examples with site-specific assumptions.
+The application tests use independent integration targets and state checks.
+The field errors below are reported for context and do not define test
+tolerances.
+
+- **Initial stiffness.** For the four Singapore materials in
+  [Leung, Pappin and Koo (2010), Table 2](https://files01.core.ac.uk/download/pdf/229086571.pdf#page=3),
+  take $q=p'$ in triaxial compression, so the minor effective compression is
+  $2p'/3$. With zero cohesion, fit $m$ and the reference modulus to the
+  readings at $p'=80$ and $400$ kPa. For example, the Old Alluvium clay
+  gives $m=\log(72/30)/\log(5)$ and $G_0(160)=30\cdot 2^m=43.74$ MPa
+  against 46 MPa. The four held-out errors at 160 kPa range from 1.5%
+  to 4.9% low. This checks pressure interpolation of $G_0$ only.
+- **Texas North footing.** The drained quarter model used the field
+  stiffnesses and 350 kPa prior overburden increment from
+  [Obrzud and Truty, §5.3](https://www.zsoil.com/zsoil_manual_2018/Rep-HS-model.pdf#page=183).
+  With three brick elements across the half-width and seven nominal load
+  targets, the computed settlement at 10,250 kN was 83.23 mm. The
+  [field reading after a hold](https://rosap.ntl.bts.gov/view/dot/4563/dot_4563_DS1.pdf#page=70)
+  was 150 mm. The time-independent model omits the hold response. A
+  monotonic loading check cannot replace the measured unloading sequence.
+- **Shenton Park footings.** For the [four load tests](https://doi.org/10.5703/1288284317348),
+  the material inputs used the first footing in calibration. The settlement
+  errors for F1, F2 and F3 were 1.84, 1.15 and 4.34 mm RMS over six readings
+  each. F3 needed a coarser mesh to cover the readings. None of the F4
+  variants reached the last measured load, so a full-curve error is unavailable.
+- **Berlin excavation.** A separate plane-strain solver used the Kratos
+  material update at each integration point. A 7,040-cell section with
+  three prestressed anchors reached the final cut at 16.8 m. The
+  [benchmark report, Part I, Fig. 7](https://www.academia.edu/4101825/PART_I_RESULTS_OF_BENCHMARKING_PART_II_REFERENCE_SOLUTION_AND_PARAMETRIC_STUDY_CGG_IR006_2002March_2002_BENCHMARKING_IN_GEOTECHNICS_1)
+  describes inclinometer readings referenced to the wall base. Subtracting
+  the computed displacement at 32 m from the computed profile gives 1.83 mm
+  RMS error at the 12 non-reference depths in Benz, Fig. 8.19. Absolute toe
+  movement is unknown. A 28,160-cell check stopped after 81.29% of the final
+  load release. It supplies no final displacement score.
+- **Singapore excavation.** A separate plane-strain reconstruction of
+  [Wang et al. (2019), Section A–A](https://doi.org/10.1016/j.compgeo.2018.12.004)
+  used the first-round Case C stiffnesses and four levels of struts.
+  Assuming bonded walls and initial water at wall-head level, the calculated
+  final wall profiles exceeded the observations. The RMS errors were 14.87 mm
+  at I69 and 6.80 mm at I70 over 17 elevations per wall. Refining from
+  3,584 to 14,336 cells gave 15.55 and 6.95 mm. Groundwater assumptions
+  and three-dimensional effects remain important uncertainties.
